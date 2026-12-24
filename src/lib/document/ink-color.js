@@ -1,0 +1,59 @@
+// Gives colored print its color back where the Magic Pro network drew it black:
+// it is unsure of thin, faded red. The photo decides, word by word, with its
+// light and any haze over the page taken out. Bluish print is left as the
+// network drew it, because black print in the shade looks just like it.
+import { flattenLight, inkCast } from "./magic-pro.js";
+import { dilate, labelRegions } from "./regions.js";
+
+const STROKE = 0.0052; // share of the page's long side
+const JOIN = 0.0014; // half the gap that joins letters into a word, likewise
+const DARK = 0.45; // how dark a drawn stroke is, at least, to be judged
+const WARM_FROM = 0.055, WARM_FULL = 0.075; // how much redder than blue and green; black print stays below
+const DRAWN = 0.12; // color difference that shows the network kept the color
+const ON_FILL = 0.12; // print on a highlighter only looks colored
+const LIGHTEST = 0.78;
+
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+// photo: the flattened page before the network; result: after it, in place.
+export function restoreInkColor(result, photo, width, height) {
+  const n = width * height, long = Math.max(width, height);
+  const { page, closed } = flattenLight(photo, width, height, Math.max(2, Math.round(long * STROKE)));
+  const weight = new Float32Array(n);
+  const tone = [0, 1, 2].map(() => new Float32Array(n));
+  for (let i = 0, p = 0; i < n; i++, p += 4) {
+    const dark = 1 - Math.max(result[p], result[p + 1], result[p + 2]) / 255;
+    if (dark < DARK) continue;
+    weight[i] = dark;
+    for (let c = 0; c < 3; c++) tone[c][i] = dark * clamp01(page[c][i]);
+  }
+  const cast = inkCast(tone, weight);
+  const join = Math.max(1, Math.round(long * JOIN));
+  const { labels, sizes } = labelRegions(dilate(weight.map((v) => (v ? 1 : 0)), width, height, join), width, height);
+  // Per word: its ink's color, and the color behind it.
+  const total = new Float64Array(sizes.length);
+  const [ink, back] = [tone, closed].map(() => [0, 1, 2].map(() => new Float64Array(sizes.length)));
+  for (let i = 0; i < n; i++) {
+    if (!weight[i]) continue;
+    const a = labels[i];
+    total[a] += weight[i];
+    for (let c = 0; c < 3; c++) (ink[c][a] += tone[c][i]), (back[c][a] += weight[i] * closed[c][i]);
+  }
+  const colors = Array.from(sizes, (_, a) => {
+    if (!a || !total[a]) return null;
+    const behind = back.map((sum) => sum[a] / total[a]);
+    if (Math.max(...behind) - Math.min(...behind) > ON_FILL) return null;
+    const color = ink.map((sum, c) => sum[a] / total[a] - cast[c]);
+    const [r, g, b] = color, floor = Math.min(g, b);
+    const share = clamp01((r - Math.max(g, b) - WARM_FROM) / (WARM_FULL - WARM_FROM));
+    return share ? color.map((v) => share * LIGHTEST * clamp01((v - floor) / (r - floor))) : null;
+  });
+  for (let i = 0, p = 0; i < n; i++, p += 4) {
+    const color = colors[labels[i]];
+    if (!color) continue;
+    if (result[p] - Math.max(result[p + 1], result[p + 2]) > DRAWN * 255) continue;
+    const high = Math.max(result[p], result[p + 1], result[p + 2]);
+    for (let c = 0; c < 3; c++) result[p + c] += (255 - high) * color[c];
+  }
+  return result;
+}

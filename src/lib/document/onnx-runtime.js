@@ -1,14 +1,28 @@
-// Loads ONNX Runtime Web (WebAssembly) on demand, served from this site.
+// Loads ONNX Runtime Web on demand, served from this site.
 import wasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
+import gpuWasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url";
 
-let runtime = null;
+let runtime = null, gpuRuntime = null;
 
+function configure(ort, wasm) {
+  ort.env.wasm.wasmPaths = { wasm };
+  // Threads need cross-origin isolation, which static hosting doesn't give.
+  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+  return ort;
+}
+
+// The processor (WebAssembly) version.
 export function loadRuntime() {
-  runtime ??= import("onnxruntime-web/wasm").then((ort) => {
-    ort.env.wasm.wasmPaths = { wasm: wasmUrl };
-    // Threads need cross-origin isolation, which static hosting doesn't give.
-    ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
-    return ort;
-  });
+  runtime ??= import("onnxruntime-web/wasm").then((ort) => configure(ort, wasmUrl));
   return runtime;
+}
+
+// The graphics-card (WebGPU) version, a larger download, or null where the
+// browser or the device has none.
+export function loadGpuRuntime() {
+  gpuRuntime ??= (async () => {
+    const adapter = await navigator.gpu?.requestAdapter();
+    return adapter ? configure(await import("onnxruntime-web/webgpu"), gpuWasmUrl) : null;
+  })();
+  return gpuRuntime;
 }

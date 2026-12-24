@@ -4,6 +4,7 @@
 import { applyPerspectiveTransform } from '../lib/document/perspective.js';
 import { oneClickFix } from '../lib/document/one-click-fix.js';
 import { uvdocPredictor } from '../lib/document/uvdoc-model.js';
+import { pageRestorer } from '../lib/document/restore-model.js';
 
 // ---- SCAN STEP ----
 // One incremental pass: desaturate to grayscale, then stretch
@@ -48,13 +49,15 @@ self.onmessage = async function (e) {
         self.postMessage({ id, success: false, error: 'Transform failed — invalid polygon' });
       }
     } else if (type === 'oneClickFix') {
-      const { imageData, width, height, modelUrl } = data;
-      const onProgress = (fraction) => self.postMessage({ id, progress: { stage: 'download', fraction } });
+      const { imageData, width, height, modelUrl, restoreUrl, style } = data;
+      const report = (stage) => (fraction) => self.postMessage({ id, progress: { stage, fraction } });
+      const onProgress = report('download');
       const predictGrid = modelUrl ? uvdocPredictor(imageData, width, height, { modelUrl, onProgress }) : null;
-      const fixed = await oneClickFix(imageData, width, height, { predictGrid });
+      const restore = restoreUrl ? pageRestorer({ modelUrl: restoreUrl, onDownload: report('restore-download'), onProgress: report('restore') }) : null;
+      const fixed = await oneClickFix(imageData, width, height, { predictGrid, restore, style });
       self.postMessage({
         id, success: true, result: fixed.data, width: fixed.width, height: fixed.height,
-        info: { method: fixed.method, paper: fixed.paper, aiError: fixed.aiError },
+        info: { method: fixed.method, paper: fixed.paper, aiError: fixed.aiError, restoreError: fixed.restoreError },
       }, [fixed.data.buffer]);
     }
   } catch (err) {

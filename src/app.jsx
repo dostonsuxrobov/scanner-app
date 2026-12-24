@@ -43,6 +43,8 @@ export default function App() {
 
   // Beforeunload warning
   useEffect(() => {
+    // Not while developing: every reload after a code change would stop to ask.
+    if (import.meta.env.DEV) return;
     const handler = (e) => {
       if (pages.length > 0) {
         e.preventDefault();
@@ -139,12 +141,13 @@ export default function App() {
     }
   }, []);
 
-  // One-click fix: find the page's edges, straighten it, and clean it up.
-  const handleOneClickFix = useCallback(async () => {
+  // One-click fix and Magic Pro: find the page's edges, straighten it, and
+  // clean it up in the chosen style ("clean" or "magic").
+  const fixPage = useCallback(async (style, name, message) => {
     const page = store.getState().activePage();
     if (!page) return;
 
-    store.getState().setProcessing(true, "Finding the page and cleaning it up...");
+    store.getState().setProcessing(true, message);
     try {
       await waitForCanvas();
 
@@ -159,15 +162,18 @@ export default function App() {
           imageData: imageData.data,
           width: canvas.width,
           height: canvas.height,
+          style,
           modelUrl: new URL("models/uvdoc-v1.onnx", document.baseURI).href,
+          restoreUrl: style === "magic" ? new URL("models/magic-pro-v2.onnx", document.baseURI).href : null,
         },
-        ({ fraction }) =>
+        ({ stage, fraction }) => {
+          const percent = fraction == null ? "" : ` ${Math.round(fraction * 100)}%`;
+          const downloading = { download: "page-flattening AI", "restore-download": "Magic Pro AI" }[stage];
           store.getState().setProcessing(
             true,
-            fraction == null
-              ? "Downloading the page-flattening AI (first time only)..."
-              : `Downloading the page-flattening AI (first time only)... ${Math.round(fraction * 100)}%`,
-          ),
+            !downloading ? `Magic Pro is rebuilding the page...${percent}` : fraction === 1 ? message : `Downloading the ${downloading} (first time only)...${percent}`,
+          );
+        },
       );
 
       const out = document.createElement("canvas");
@@ -184,22 +190,26 @@ export default function App() {
         width: result.width,
         height: result.height,
       });
-      const { method, paper, aiError } = result.info;
+      const { method, paper, aiError, restoreError } = result.info;
       const size = paper ? ` to ${paper}` : "";
-      const message = {
+      const outcome = {
         curved: `Curved page flattened${size} and cleaned up`,
         perspective: `Page straightened${size} and cleaned up`,
+        whole: "Page cleaned up",
         none: "Couldn't find the page — cleaned up the whole image",
       }[method];
-      showToast(aiError ? `${message} (AI flattening unavailable: ${aiError})` : message, !!aiError && method === "none");
+      if (restoreError) showToast(`${outcome} with the simpler filter (Magic Pro AI unavailable: ${restoreError})`);
+      else showToast(aiError ? `${outcome} (AI flattening unavailable: ${aiError})` : outcome, !!aiError && method === "none");
     } catch (err) {
-      showToast(`One-click fix failed: ${err.message}`, true);
+      showToast(`${name} failed: ${err.message}`, true);
     } finally {
       store.getState().setProcessing(false);
     }
   }, []);
+  const handleOneClickFix = useCallback(() => fixPage("clean", "One-click fix", "Finding the page and cleaning it up..."), [fixPage]);
+  const handleMagicPro = useCallback(() => fixPage("magic", "Magic Pro", "Magic Pro is rebuilding the page..."), [fixPage]);
 
-  // Step back: undo the last Scan or One-click fix (including its crop)
+  // Step back: undo the last Scan, One-click fix, or Magic Pro (including its crop)
   const handleStepBack = useCallback(() => {
     const s = store.getState();
     const page = s.activePage();
@@ -410,6 +420,7 @@ export default function App() {
           onScanStep={handleScanStep}
           onStepBack={handleStepBack}
           onOneClickFix={handleOneClickFix}
+          onMagicPro={handleMagicPro}
           onResetAll={handleResetAll}
           onExecuteCrop={handleExecuteCrop}
           onUndo={handleUndo}

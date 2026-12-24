@@ -69,3 +69,10 @@ test("content reaching past the edge band is kept", () => {
   assert.equal(data[(150 * 300 + 0) * 4], 20);
   assert.equal(data[(300 * 300 + 160) * 4], 0);
 });
+
+test("print known to be on the page is kept even where it touches the edge", () => {
+  const data = page(300, 400, (x, y) => (x < 6 && y > 100 && y < 112 ? [10, 10, 10] : y > 394 ? [90, 60, 40] : null));
+  clearBorder(data, 300, 400, (x, y) => y < 390);
+  assert.equal(data[(105 * 300 + 2) * 4], 10); // a letter at the left edge
+  assert.equal(data[(398 * 300 + 150) * 4], 255); // a sliver of desk below the page
+});

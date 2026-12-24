@@ -1,5 +1,8 @@
 // Perspective (homography) warp of a quadrilateral onto a rectangle, with
-// bilinear sampling. Shared by the manual perspective crop and One-click fix.
+// bilinear sampling (or bicubic with `cubic`). Shared by the manual
+// perspective crop, One-click fix, and Magic Pro.
+import { sampleCubic } from "./cubic-sample.js";
+
 function solveLinearSystem(A, b) {
   const n = b.length;
   const aug = A.map((row, i) => [...row, b[i]]);
@@ -36,7 +39,7 @@ export function computePerspectiveTransform(srcPts, dstPts) {
 
 // srcPts: corners in the source image (TL, TR, BR, BL). Pixels that fall
 // outside the source become white.
-export function applyPerspectiveTransform(sourceData, sw, sh, srcPts, ow, oh) {
+export function applyPerspectiveTransform(sourceData, sw, sh, srcPts, ow, oh, { cubic = false } = {}) {
   const dstPts = [{ x: 0, y: 0 }, { x: ow, y: 0 }, { x: ow, y: oh }, { x: 0, y: oh }];
   const H = computePerspectiveTransform(dstPts, srcPts);
   if (!H) return null;
@@ -52,6 +55,10 @@ export function applyPerspectiveTransform(sourceData, sw, sh, srcPts, ow, oh) {
       const x0 = Math.floor(srcX), y0 = Math.floor(srcY);
       if (Math.abs(denom) < 1e-10 || x0 < -1 || y0 < -1 || x0 >= sw || y0 >= sh) {
         dest[idx] = dest[idx + 1] = dest[idx + 2] = dest[idx + 3] = 255;
+        continue;
+      }
+      if (cubic) {
+        sampleCubic(sourceData, sw, sh, srcX, srcY, dest, idx);
         continue;
       }
       const fx = srcX - x0, fy = srcY - y0;

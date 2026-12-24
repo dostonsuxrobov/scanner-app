@@ -42,6 +42,7 @@ export const AdvancedEditor = forwardRef(function AdvancedEditor({ visible }, re
 
   // Warn before leaving the page with unsaved work.
   useEffect(() => {
+    if (import.meta.env.DEV) return; // reloads after code changes shouldn't ask
     const warn = (e) => {
       if (!rt.session.isDirty) return;
       e.preventDefault();

@@ -24,3 +24,11 @@ export const gridCorners = (points) => [
   gridPoint(points, GRID_ROWS - 1, GRID_COLS - 1),
   gridPoint(points, GRID_ROWS - 1, 0),
 ];
+
+// The grid's edge as a closed outline, clockwise from the top left.
+export const gridOutline = (points) => [
+  ...Array.from({ length: GRID_COLS }, (_, c) => gridPoint(points, 0, c)),
+  ...Array.from({ length: GRID_ROWS - 1 }, (_, r) => gridPoint(points, r + 1, GRID_COLS - 1)),
+  ...Array.from({ length: GRID_COLS - 1 }, (_, c) => gridPoint(points, GRID_ROWS - 1, GRID_COLS - 2 - c)),
+  ...Array.from({ length: GRID_ROWS - 2 }, (_, r) => gridPoint(points, GRID_ROWS - 2 - r, 0)),
+];

@@ -16,7 +16,7 @@ export async function fetchModel(url, onProgress) {
   const cached = cache && (await cache.match(url));
   if (cached) return new Uint8Array(await cached.arrayBuffer());
   const response = await fetch(url);
-  if (!response.ok) throw new Error(`the page-flattening model could not be downloaded (${response.status})`);
+  if (!response.ok) throw new Error(`the AI model could not be downloaded (${response.status})`);
   const total = Number(response.headers.get("content-length")) || 0;
   const reader = response.body.getReader();
   const chunks = [];

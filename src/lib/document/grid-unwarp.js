@@ -1,9 +1,20 @@
 // Flattens a page by resampling the photo through a page grid: each output
 // pixel's position on the page is looked up in the (bilinearly upsampled)
-// grid, and the photo is sampled there (bilinear).
+// grid, and the photo is sampled there (bilinear, or bicubic with `cubic`).
+import { sampleCubic } from "./cubic-sample.js";
 import { GRID_COLS, GRID_ROWS, gridPoint } from "./uvdoc-grid.js";
 
-export function unwarpWithGrid(data, width, height, points, outW, outH) {
+// Photo position of a point of the page (u and v from 0 to 1).
+export function gridPosition(points, u, v) {
+  const gu = Math.min(1, Math.max(0, u)) * (GRID_COLS - 1), gv = Math.min(1, Math.max(0, v)) * (GRID_ROWS - 1);
+  const c = Math.min(GRID_COLS - 2, Math.floor(gu)), r = Math.min(GRID_ROWS - 2, Math.floor(gv));
+  const fc = gu - c, fr = gv - r;
+  const p00 = gridPoint(points, r, c), p01 = gridPoint(points, r, c + 1), p10 = gridPoint(points, r + 1, c), p11 = gridPoint(points, r + 1, c + 1);
+  const mix = (axis) => (p00[axis] * (1 - fc) + p01[axis] * fc) * (1 - fr) + (p10[axis] * (1 - fc) + p11[axis] * fc) * fr;
+  return { x: mix("x"), y: mix("y") };
+}
+
+export function unwarpWithGrid(data, width, height, points, outW, outH, { cubic = false } = {}) {
   const out = new Uint8ClampedArray(outW * outH * 4);
   for (let oy = 0; oy < outH; oy++) {
     const gv = (oy / Math.max(1, outH - 1)) * (GRID_ROWS - 1);
@@ -18,6 +29,10 @@ export function unwarpWithGrid(data, width, height, points, outW, outH) {
       const o = (oy * outW + ox) * 4;
       if (sx < 0 || sy < 0 || sx > width - 1 || sy > height - 1) {
         out[o] = out[o + 1] = out[o + 2] = out[o + 3] = 255;
+        continue;
+      }
+      if (cubic) {
+        sampleCubic(data, width, height, sx, sy, out, o);
         continue;
       }
       const x0 = Math.floor(sx), y0 = Math.floor(sy);
