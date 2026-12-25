@@ -16,16 +16,20 @@ export function gridPosition(points, u, v) {
 
 export function unwarpWithGrid(data, width, height, points, outW, outH, { cubic = false } = {}) {
   const out = new Uint8ClampedArray(outW * outH * 4);
+  const lineX = new Float64Array(GRID_COLS), lineY = new Float64Array(GRID_COLS);
   for (let oy = 0; oy < outH; oy++) {
     const gv = (oy / Math.max(1, outH - 1)) * (GRID_ROWS - 1);
     const r0 = Math.min(GRID_ROWS - 2, Math.floor(gv)), fr = gv - r0;
+    // The grid's line through this row of the page.
+    for (let c = 0; c < GRID_COLS; c++) {
+      const above = gridPoint(points, r0, c), below = gridPoint(points, r0 + 1, c);
+      lineX[c] = above.x * (1 - fr) + below.x * fr;
+      lineY[c] = above.y * (1 - fr) + below.y * fr;
+    }
     for (let ox = 0; ox < outW; ox++) {
       const gu = (ox / Math.max(1, outW - 1)) * (GRID_COLS - 1);
       const c0 = Math.min(GRID_COLS - 2, Math.floor(gu)), fc = gu - c0;
-      const p00 = gridPoint(points, r0, c0), p01 = gridPoint(points, r0, c0 + 1);
-      const p10 = gridPoint(points, r0 + 1, c0), p11 = gridPoint(points, r0 + 1, c0 + 1);
-      const sx = (p00.x * (1 - fc) + p01.x * fc) * (1 - fr) + (p10.x * (1 - fc) + p11.x * fc) * fr;
-      const sy = (p00.y * (1 - fc) + p01.y * fc) * (1 - fr) + (p10.y * (1 - fc) + p11.y * fc) * fr;
+      const sx = lineX[c0] * (1 - fc) + lineX[c0 + 1] * fc, sy = lineY[c0] * (1 - fc) + lineY[c0 + 1] * fc;
       const o = (oy * outW + ox) * 4;
       if (sx < 0 || sy < 0 || sx > width - 1 || sy > height - 1) {
         out[o] = out[o + 1] = out[o + 2] = out[o + 3] = 255;

@@ -15,21 +15,40 @@ const LIGHTEST = 0.78;
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
+// Half-size copies of both pictures. Of every four pixels they keep the one
+// drawn darkest, so that thin strokes keep their full color.
+function halve(result, photo, width, height) {
+  const w = Math.ceil(width / 2), h = Math.ceil(height / 2);
+  const drawn = new Uint8ClampedArray(w * h * 4), seen = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0, o = 0; y < h; y++)
+    for (let x = 0; x < w; x++, o += 4) {
+      const first = (2 * y * width + 2 * x) * 4, right = 2 * x + 1 < width ? 4 : 0, below = 2 * y + 1 < height ? width * 4 : 0;
+      let best = first, least = Infinity;
+      for (const p of [first, first + right, first + below, first + right + below]) {
+        const high = Math.max(result[p], result[p + 1], result[p + 2]);
+        if (high < least) (least = high), (best = p);
+      }
+      for (let c = 0; c < 4; c++) (drawn[o + c] = result[best + c]), (seen[o + c] = photo[best + c]);
+    }
+  return { drawn, seen, w, h };
+}
+
 // photo: the flattened page before the network; result: after it, in place.
 export function restoreInkColor(result, photo, width, height) {
-  const n = width * height, long = Math.max(width, height);
-  const { page, closed } = flattenLight(photo, width, height, Math.max(2, Math.round(long * STROKE)));
+  const { drawn, seen, w, h } = halve(result, photo, width, height);
+  const n = w * h, long = Math.max(w, h);
+  const { page, closed } = flattenLight(seen, w, h, Math.max(2, Math.round(long * STROKE)));
   const weight = new Float32Array(n);
   const tone = [0, 1, 2].map(() => new Float32Array(n));
   for (let i = 0, p = 0; i < n; i++, p += 4) {
-    const dark = 1 - Math.max(result[p], result[p + 1], result[p + 2]) / 255;
+    const dark = 1 - Math.max(drawn[p], drawn[p + 1], drawn[p + 2]) / 255;
     if (dark < DARK) continue;
     weight[i] = dark;
     for (let c = 0; c < 3; c++) tone[c][i] = dark * clamp01(page[c][i]);
   }
   const cast = inkCast(tone, weight);
   const join = Math.max(1, Math.round(long * JOIN));
-  const { labels, sizes } = labelRegions(dilate(weight.map((v) => (v ? 1 : 0)), width, height, join), width, height);
+  const { labels, sizes } = labelRegions(dilate(weight.map((v) => (v ? 1 : 0)), w, h, join), w, h);
   // Per word: its ink's color, and the color behind it.
   const total = new Float64Array(sizes.length);
   const [ink, back] = [tone, closed].map(() => [0, 1, 2].map(() => new Float64Array(sizes.length)));
@@ -48,8 +67,9 @@ export function restoreInkColor(result, photo, width, height) {
     const share = clamp01((r - Math.max(g, b) - WARM_FROM) / (WARM_FULL - WARM_FROM));
     return share ? color.map((v) => share * LIGHTEST * clamp01((v - floor) / (r - floor))) : null;
   });
-  for (let i = 0, p = 0; i < n; i++, p += 4) {
-    const color = colors[labels[i]];
+  if (!colors.some(Boolean)) return result;
+  for (let p = 0, i = 0; i < width * height; i++, p += 4) {
+    const x = i % width, color = colors[labels[((i - x) / width >> 1) * w + (x >> 1)]];
     if (!color) continue;
     if (result[p] - Math.max(result[p + 1], result[p + 2]) > DRAWN * 255) continue;
     const high = Math.max(result[p], result[p + 1], result[p + 2]);

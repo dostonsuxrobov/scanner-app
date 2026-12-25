@@ -4,11 +4,13 @@ import { closing, fastBlur, fastMax, fastMin } from "../src/lib/document/fast-fi
 import { magicPro } from "../src/lib/document/magic-pro.js";
 import { clearBackground } from "../src/lib/document/clear-background.js";
 import { pageMask } from "../src/lib/document/page-mask.js";
+import { clearSmudges } from "../src/lib/document/clear-smudges.js";
+import { FINDER_SIDE, extendPaper, finderInput, foundPage, whitenAround } from "../src/lib/document/page-finder.js";
 import { extendGrid } from "../src/lib/document/extend-grid.js";
 import { GRID_COLS, GRID_ROWS, gridCorners } from "../src/lib/document/uvdoc-grid.js";
 import { oneClickFix } from "../src/lib/document/one-click-fix.js";
 import { restoreInkColor } from "../src/lib/document/ink-color.js";
-import { TILE, restoreTiles } from "../src/lib/document/restore-tiles.js";
+import { RIM, coverage, restoreTiles } from "../src/lib/document/restore-tiles.js";
 import { photo, projectPage, lumsIn, darkest, brightest } from "./document-fixture.mjs";
 
 // RGBA image from paint(x, y) → [r, g, b], with a little sensor noise.
@@ -164,6 +166,53 @@ test("a dark band printed up to the page's edge is kept", () => {
   assert.equal(out[(50 * 700 + 350) * 4], 9);
 });
 
+// What the page finder should answer for deskPhoto: 1 on the page, else 0.
+const deskAnswer = Float32Array.from({ length: FINDER_SIDE ** 2 }, (_, i) => {
+  const x = (((i % FINDER_SIDE) + 0.5) * W) / FINDER_SIDE, y = ((Math.floor(i / FINDER_SIDE) + 0.5) * H) / FINDER_SIDE;
+  return within(x, y, 100, 100, 800, 1100) ? 1 : 0;
+});
+
+test("the page finder sees the photo's colors in place, whatever its size", () => {
+  for (const [w, h] of [[900, 1200], [200, 100]]) {
+    const input = finderInput(image(w, h, (x, y) => [x < w / 2 ? 0 : 255, y < h / 2 ? 0 : 255, 51], 0), w, h), plane = FINDER_SIDE ** 2;
+    const at = (c, u, v) => input[c * plane + Math.floor(v * FINDER_SIDE) * FINDER_SIDE + Math.floor(u * FINDER_SIDE)];
+    assert.deepEqual([at(0, 0.2, 0.8), at(0, 0.8, 0.2), at(1, 0.8, 0.2), at(1, 0.2, 0.8)], [0, 1, 0, 1]);
+    assert.ok(input.every((v) => v >= 0 && v <= 1) && Math.abs(at(2, 0.5, 0.5) - 0.2) < 1e-5);
+  }
+});
+
+test("whatever lies beyond the found page is whitened, the page is kept", () => {
+  const page = foundPage(deskAnswer, W, H);
+  // Seen with 50 photo pixels of desk on every side.
+  const out = new Uint8ClampedArray(800 * 1100 * 4).fill(9);
+  whitenAround(out, 800, 1100, page, (u, v) => ({ x: 50 + u * 800, y: 50 + v * 1100 }));
+  const at = (x, y) => out[(y * 800 + x) * 4];
+  assert.deepEqual([at(20, 500), at(780, 500), at(400, 20), at(400, 1080)], [255, 255, 255, 255]);
+  assert.deepEqual([at(70, 500), at(730, 500), at(400, 70), at(400, 1030), at(400, 500)], [9, 9, 9, 9, 9]);
+});
+
+test("the paper goes on beyond the page before it is cleaned", () => {
+  const page = foundPage(deskAnswer, W, H);
+  // A dark desk around a page that is lighter on its right; its text stays.
+  const out = image(800, 1100, (x, y) => (within(x, y, 50, 50, 750, 1050) ? (bars(x, y) && within(x, y, 200, 300, 600, 500) ? [40, 40, 40] : x < 400 ? [150, 160, 170] : [210, 212, 214]) : [20, 15, 10]), 0);
+  const before = out.slice();
+  extendPaper(out, 800, 1100, page, (u, v) => ({ x: 50 + u * 800, y: 50 + v * 1100 }));
+  const near = (x, y, color) => color.forEach((v, c) => assert.ok(Math.abs(out[(y * 800 + x) * 4 + c] - v) < 6, `${x}, ${y}: ${out.slice((y * 800 + x) * 4, (y * 800 + x) * 4 + 3)}`));
+  near(10, 700, [150, 160, 170]), near(0, 0, [150, 160, 170]), near(795, 700, [210, 212, 214]);
+  for (const [x, y] of [[90, 90], [300, 400], [700, 1000]]) near(x, y, [...before.slice((y * 800 + x) * 4, (y * 800 + x) * 4 + 3)]);
+});
+
+test("a photo without a page has no found page", () => {
+  assert.equal(foundPage(new Float32Array(FINDER_SIDE ** 2), W, H), null);
+});
+
+test("Magic Pro works without the page finder", async () => {
+  const data = photo({ corners: projectPage({}) });
+  const findPage = async () => { throw new Error("offline"); };
+  const result = await oneClickFix(data, 800, 600, { findPage, style: "magic" });
+  assert.equal(result.method, "perspective");
+});
+
 test("Magic Pro straightens a photographed page", async () => {
   const data = photo({ corners: projectPage({}) });
   const result = await oneClickFix(data, 800, 600, { style: "magic" });
@@ -207,8 +256,8 @@ test("restoring in tiles covers the whole page without seams", async () => {
   for (const [w, h] of [[900, 1200], [416, 417], [40, 30]]) {
     const data = image(w, h, (x, y) => [x % 251, y % 241, (x + y) % 239], 0), before = data.slice();
     const shares = [];
-    await restoreTiles(data, w, h, async (tile) => {
-      assert.equal(tile.length, 3 * TILE * TILE);
+    await restoreTiles(data, w, h, async (tile, tw, th) => {
+      assert.equal(tile.length, 3 * tw * th);
       return tile.map((v) => 1 - v);
     }, (share) => shares.push(share));
     for (let p = 0; p < data.length; p++) assert.equal(data[p], p % 4 === 3 ? before[p] : 255 - before[p]);
@@ -216,15 +265,39 @@ test("restoring in tiles covers the whole page without seams", async () => {
   }
 });
 
+test("tiles fit the page: enough overlap, little waste", () => {
+  for (const length of [1, 16, 300, 896, 897, 1700, 2200, 2711, 3508]) {
+    const { size, starts } = coverage(length);
+    assert.ok(size % 16 === 0 && size <= 896, `${length}: ${size}`);
+    assert.equal(starts[0], 0);
+    assert.ok(starts.at(-1) + size >= length);
+    for (let i = 1; i < starts.length; i++) assert.ok(starts[i - 1] + size - starts[i] >= 2 * RIM - 1, `${length}: ${starts}`);
+    if (length > 1500) assert.ok((size * starts.length) / length < 1.16, `${length}: ${size} x ${starts.length}`);
+  }
+});
+
 test("magic pro uses the network, and the rules when it fails", async () => {
   const scan = image(W, H, (x, y) => (within(x, y, 100, 100, 800, 250) && bars(x, y) ? [60, 64, 72] : [205, 218, 235]));
-  const byNetwork = await oneClickFix(scan, W, H, { style: "magic", restore: async (data) => data.fill(200) });
+  const byNetwork = await oneClickFix(scan, W, H, { style: "magic", restore: async (data) => data.fill(250) });
   assert.equal(byNetwork.restoreError, null);
-  assert.ok(byNetwork.data.every((v) => v === 200));
+  assert.ok(byNetwork.data.every((v) => v === 250));
   const byRules = await oneClickFix(scan, W, H, { style: "magic" });
   const failed = await oneClickFix(scan, W, H, { style: "magic", restore: async (data) => { data.fill(0); throw new Error("no network"); } });
   assert.equal(failed.restoreError, "no network");
   assert.deepEqual(failed.data, byRules.data);
+});
+
+test("smudges on plain paper go, wide print and highlights stay", () => {
+  const bar = (x, y) => within(x, y, 100, 100, 800, 170), yellow = (x, y) => within(x, y, 100, 300, 500, 360), smudge = (x, y) => within(x, y, 700, 500, 860, 1100);
+  const text = (x, y) => within(x, y, 600, 700, 800, 900) && bars(x, y);
+  // The page gets darker towards its right side.
+  const scan = image(W, H, (x, y) => (bar(x, y) ? [50, 52, 55] : text(x, y) ? [70, 70, 75] : yellow(x, y) ? [200, 190, 60] : [200, 205, 210]).map((v) => v * (x > 600 ? 1 - (x - 600) / 700 : 1)));
+  const drawn = image(W, H, (x, y) => (bar(x, y) || text(x, y) ? [10, 10, 10] : yellow(x, y) ? [255, 245, 90] : smudge(x, y) ? [120, 125, 135] : [255, 255, 255]), 0);
+  clearSmudges(drawn, scan, W, H);
+  assert.ok(Math.min(...mean(drawn, 720, 520, 850, 680, () => true)) > 245, "the smudge is gone");
+  assert.ok(Math.max(...mean(drawn, 720, 720, 790, 890, bars)) < 60, "print in it stays");
+  assert.ok(Math.max(...mean(drawn, 110, 110, 560, 160, () => true)) < 20, "the bar stays");
+  assert.ok(mean(drawn, 110, 310, 490, 350, () => true)[2] < 110, "the highlight stays");
 });
 
 // The network's grid for a flat page with these edges.

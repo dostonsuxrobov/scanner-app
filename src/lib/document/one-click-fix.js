@@ -7,6 +7,9 @@
 // its corners; a curved, folded, or crumpled page is resampled through the
 // network's grid. Without the network, flat-page straightening is used.
 //
+// `findPage()` (optional, async) tells the page from its surroundings (see
+// page-finder.js). Without it, the page is found by its even light.
+//
 // `restore(data, width, height)` (optional, async) cleans the flattened page in
 // place with the Magic Pro network. Without it, or if it fails, the page is
 // cleaned by rules instead.
@@ -17,10 +20,12 @@ import { cleanDocument } from "./clean-document.js";
 import { magicPro } from "./magic-pro.js";
 import { restoreInkColor } from "./ink-color.js";
 import { clearBackground } from "./clear-background.js";
+import { extendPaper, whitenAround } from "./page-finder.js";
+import { clearSmudges } from "./clear-smudges.js";
 import { clearBorder } from "./clear-border.js";
 import { curvature, surfaceLengths } from "./grid-analysis.js";
 import { gridPosition, unwarpWithGrid } from "./grid-unwarp.js";
-import { maskBounds, maskIndex, outlineMatch, pageMask } from "./page-mask.js";
+import { maskBounds, maskIndex, outlineMatch, pageMask, pageShare } from "./page-mask.js";
 import { extendGrid } from "./extend-grid.js";
 import { fastMin } from "./fast-filters.js";
 import { gridCorners, gridOutline } from "./uvdoc-grid.js";
@@ -108,10 +113,13 @@ function blankOutside({ data, width, height, toPhoto }, photoWidth, photoHeight)
 
 // Looks at the whole photo and, closer up, at the page's paper and at the
 // network's own first find; the outline that fits the paper best wins. Where
-// paper and network disagree, the network is right: `paperFound` is false.
+// paper and network disagree, the network is right: `paperFound` is false. A page
+// from `findPage` is trusted more: it still counts as found if it is most of what
+// the network outlined, such as a sheet held in the air with a corner folded over.
 async function locateByMask(predictGrid, width, height, page) {
   const whole = await predictGrid({ x: 0, y: 0, w: width, h: height });
-  if (whole && outlineMatch(page, gridOutline(whole)) < PAPER_AGREES) {
+  const agrees = (points) => outlineMatch(page, gridOutline(points)) >= PAPER_AGREES;
+  if (whole && !page.sure && !agrees(whole)) {
     const closer = await predictGrid(regionAround(gridCorners(whole), width, height, REGION_MARGIN));
     const same = closer && sameQuad(gridCorners(closer), gridCorners(whole), SAME_PAGE);
     return { points: same ? closer : whole, paperFound: false };
@@ -123,10 +131,11 @@ async function locateByMask(predictGrid, width, height, page) {
     .filter(Boolean)
     .map((points) => ({ points, match: outlineMatch(page, gridOutline(points)) }))
     .sort((a, b) => b.match - a.match)[0]?.points;
+  if (whole && !agrees(best)) return { points: whole, paperFound: !!page.sure && pageShare(page, gridOutline(whole)) >= PAPER_AGREES };
   return { points: best && extendGrid(best, page), paperFound: true };
 }
 
-export async function oneClickFix(data, width, height, { predictGrid = null, restore = null, style = "clean" } = {}) {
+export async function oneClickFix(data, width, height, { predictGrid = null, findPage = null, restore = null, style = "clean" } = {}) {
   const look = STYLES[style];
   let restoreError = null;
   const clean = async (out) => {
@@ -135,6 +144,7 @@ export async function oneClickFix(data, width, height, { predictGrid = null, res
     try {
       if (restore) {
         await restore(pixels, w, h);
+        clearSmudges(pixels, before, w, h);
         restoreInkColor(pixels, before, w, h);
         return;
       }
@@ -144,7 +154,15 @@ export async function oneClickFix(data, width, height, { predictGrid = null, res
     }
     look.apply(pixels, w, h);
   };
-  let page = look.useMask ? pageMask(data, width, height) : null;
+  let page = null;
+  if (look.useMask) {
+    try {
+      page = await findPage?.();
+    } catch (error) {
+      console.warn("The page finder isn't available:", error);
+    }
+    page ??= pageMask(data, width, height);
+  }
   const frame = [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: width, y: height }, { x: 0, y: height }];
   if (page && outlineMatch(page, frame) >= ALL_PAGE) {
     const out = enlarge(data, width, height, look);
@@ -175,10 +193,11 @@ export async function oneClickFix(data, width, height, { predictGrid = null, res
     result = bent ? flatten(data, width, height, points, look) : straighten(data, width, height, flatCorners, look);
   } else if (corners) result = straighten(data, width, height, corners, look);
   const out = result ?? { data: new Uint8ClampedArray(data), width, height, paper: null, method: "none" };
+  if (result && page?.sure) extendPaper(out.data, out.width, out.height, page, out.toPhoto);
   await clean(out);
   if (result && page) {
-    blankOutside(out, width, height);
-    clearBackground(out.data, out.width, out.height, page, out.toPhoto);
+    if (!page.sure) blankOutside(out, width, height);
+    (page.sure ? whitenAround : clearBackground)(out.data, out.width, out.height, page, out.toPhoto);
     // The page's own rim is dark in photos; the photo's frame is no such rim.
     const inner = fastMin(page.mask, page.width, page.height, RIM);
     clearBorder(out.data, out.width, out.height, (x, y) => inner[maskIndex(page, out.toPhoto((x + 0.5) / out.width, (y + 0.5) / out.height))] === 1);

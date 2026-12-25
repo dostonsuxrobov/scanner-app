@@ -6,7 +6,7 @@ let runtime = null, gpuRuntime = null;
 
 function configure(ort, wasm) {
   ort.env.wasm.wasmPaths = { wasm };
-  // Threads need cross-origin isolation, which static hosting doesn't give.
+  // Threads need cross-origin isolation: see public/isolate.js.
   ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
   return ort;
 }
@@ -21,8 +21,9 @@ export function loadRuntime() {
 // browser or the device has none.
 export function loadGpuRuntime() {
   gpuRuntime ??= (async () => {
-    const adapter = await navigator.gpu?.requestAdapter();
-    return adapter ? configure(await import("onnxruntime-web/webgpu"), gpuWasmUrl) : null;
+    const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" });
+    const real = adapter && !(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter); // not one imitated by the processor
+    return real ? configure(await import("onnxruntime-web/webgpu"), gpuWasmUrl) : null;
   })();
   return gpuRuntime;
 }

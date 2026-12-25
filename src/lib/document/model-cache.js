@@ -10,13 +10,21 @@ async function openCache() {
   }
 }
 
+// Whether all of these files were downloaded before.
+export async function haveModels(urls) {
+  const cache = await openCache();
+  return !!cache && (await Promise.all(urls.map((url) => cache.match(url)))).every(Boolean);
+}
+
 // onProgress(fraction 0–1, or null when the size is unknown)
 export async function fetchModel(url, onProgress) {
   const cache = await openCache();
   const cached = cache && (await cache.match(url));
   if (cached) return new Uint8Array(await cached.arrayBuffer());
   const response = await fetch(url);
-  if (!response.ok) throw new Error(`the AI model could not be downloaded (${response.status})`);
+  // Some servers answer with their start page when a file is missing.
+  const page = response.headers.get("content-type")?.startsWith("text/html");
+  if (!response.ok || page) throw new Error(`the AI model could not be downloaded (${page ? "missing" : response.status})`);
   const total = Number(response.headers.get("content-length")) || 0;
   const reader = response.body.getReader();
   const chunks = [];

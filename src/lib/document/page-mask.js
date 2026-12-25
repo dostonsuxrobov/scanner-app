@@ -56,16 +56,29 @@ function insidePolygon(polygon, x, y) {
   return inside;
 }
 
-// How well an outline (photo pixels) matches the page: shared area over
-// combined area, sampled on a coarse lattice.
-export function outlineMatch(page, outline) {
+// The areas an outline (photo pixels) and the page share, cover together, and
+// the outline's own, sampled on a coarse lattice.
+function overlap(page, outline) {
   const polygon = outline.map((p) => ({ x: p.x * page.scale, y: p.y * page.scale }));
-  let both = 0, either = 0;
+  let both = 0, either = 0, own = 0;
   for (let y = 2; y < page.height; y += 5)
     for (let x = 2; x < page.width; x += 5) {
       const a = page.mask[y * page.width + x] === 1, b = insidePolygon(polygon, x, y);
       if (a && b) both++;
       if (a || b) either++;
+      if (b) own++;
     }
+  return { both, either, own };
+}
+
+// How well an outline matches the page: shared area over combined area.
+export function outlineMatch(page, outline) {
+  const { both, either } = overlap(page, outline);
   return either ? both / either : 0;
+}
+
+// How much of what an outline surrounds is page.
+export function pageShare(page, outline) {
+  const { both, own } = overlap(page, outline);
+  return own ? both / own : 0;
 }

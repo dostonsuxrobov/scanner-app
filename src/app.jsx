@@ -13,6 +13,13 @@ import { DocumentViewer } from "./components/document-viewer";
 import { ToolsPanel } from "./components/tools-panel";
 import { Dialog } from "./components/ui/dialog";
 
+const model = (name) => new URL(`models/${name}`, document.baseURI).href;
+const MODELS = {
+  modelUrl: model("uvdoc-v1.onnx"),
+  finderUrl: model("page-finder-v1.onnx"),
+  restoreUrl: model("magic-pro-v3.onnx"),
+};
+
 export default function App() {
   const [advanced, setAdvanced] = useState(false);
   const editorRef = useRef(null);
@@ -33,6 +40,12 @@ export default function App() {
     store.getState().loadFromDB();
     return () => terminateWorker();
   }, []);
+
+  // Once there is a page, have Magic Pro ready by the time it is clicked.
+  const hasPages = pages.length > 0;
+  useEffect(() => {
+    if (hasPages) getWorker().process("warmUp", MODELS).catch(() => {}); // it is tried again when used
+  }, [hasPages]);
 
   // Save to DB when pages change
   useEffect(() => {
@@ -163,8 +176,7 @@ export default function App() {
           width: canvas.width,
           height: canvas.height,
           style,
-          modelUrl: new URL("models/uvdoc-v1.onnx", document.baseURI).href,
-          restoreUrl: style === "magic" ? new URL("models/magic-pro-v2.onnx", document.baseURI).href : null,
+          ...(style === "magic" ? MODELS : { modelUrl: MODELS.modelUrl }),
         },
         ({ stage, fraction }) => {
           const percent = fraction == null ? "" : ` ${Math.round(fraction * 100)}%`;

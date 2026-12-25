@@ -16,6 +16,7 @@ export async function ensureFont(style) {
     requested.add(font.family);
     const link = document.createElement("link");
     link.rel = "stylesheet";
+    link.crossOrigin = "anonymous"; // needed since the page is isolated (public/isolate.js)
     link.href = stylesheetUrl(font);
     const loaded = new Promise((resolve) => {
       link.onload = resolve;

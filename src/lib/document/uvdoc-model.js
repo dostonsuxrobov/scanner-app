@@ -7,7 +7,7 @@ import { gridToPixels } from "./uvdoc-grid.js";
 
 let session = null;
 
-function loadSession(modelUrl, onProgress) {
+export function loadUvdoc(modelUrl, onProgress) {
   session ??= Promise.all([loadRuntime(), fetchModel(modelUrl, onProgress)])
     .then(([ort, bytes]) => ort.InferenceSession.create(bytes, { executionProviders: ["wasm"], graphOptimizationLevel: "all" }).then((s) => ({ ort, s })))
     .catch((error) => {
@@ -20,7 +20,7 @@ function loadSession(modelUrl, onProgress) {
 // Returns predictGrid(region) for oneClickFix, bound to one image.
 export function uvdocPredictor(data, width, height, { modelUrl, onProgress }) {
   return async (region) => {
-    const { ort, s } = await loadSession(modelUrl, onProgress);
+    const { ort, s } = await loadUvdoc(modelUrl, onProgress);
     const input = new ort.Tensor("float32", uvdocInput(data, width, height, region), [1, 3, UVDOC_HEIGHT, UVDOC_WIDTH]);
     const { grid } = await s.run({ image: input });
     return gridToPixels(grid.data, region);
