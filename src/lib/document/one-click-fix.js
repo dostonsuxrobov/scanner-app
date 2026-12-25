@@ -27,8 +27,9 @@ import { curvature, surfaceLengths } from "./grid-analysis.js";
 import { gridPosition, unwarpWithGrid } from "./grid-unwarp.js";
 import { maskBounds, maskIndex, outlineMatch, pageMask, pageShare } from "./page-mask.js";
 import { extendGrid } from "./extend-grid.js";
+import { levelGrid } from "./level-grid.js";
 import { fastMin } from "./fast-filters.js";
-import { gridCorners, gridOutline } from "./uvdoc-grid.js";
+import { gridCorners, gridOutline, planeGrid } from "./uvdoc-grid.js";
 import { boundsShare, inset, regionAround, sameQuad } from "./page-quad.js";
 
 // Corners are pulled in slightly so no sliver of the background survives.
@@ -65,22 +66,30 @@ const STYLES = {
   magic: { useMask: true, detail: FINE_DETAIL, sampling: { cubic: true }, apply: magicPro },
 };
 
-function straighten(data, width, height, corners, { detail, sampling }) {
+function straighten(data, width, height, corners, page, { detail, sampling }) {
   const size = pageSize(corners, width, height, detail);
-  const warped = applyPerspectiveTransform(data, width, height, corners, size.width, size.height, sampling);
   const H = computePerspectiveTransform([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }], corners);
   const toPhoto = (u, v) => {
     const d = H[6] * u + H[7] * v + 1;
     return { x: (H[0] * u + H[1] * v + H[2]) / d, y: (H[3] * u + H[4] * v + H[5]) / d };
   };
+  const plane = H && planeGrid(toPhoto), points = H && levelGrid(data, width, height, plane, page);
+  if (points !== plane) return { ...resample(data, width, height, points, size, sampling), method: "perspective" };
+  const warped = applyPerspectiveTransform(data, width, height, corners, size.width, size.height, sampling);
   return warped && { data: warped, width: size.width, height: size.height, paper: size.paper, method: "perspective", toPhoto };
 }
 
-function flatten(data, width, height, points, { detail, sampling }) {
-  const { width: w, height: h } = surfaceLengths(points);
+const resample = (data, width, height, points, size, sampling) => ({
+  data: unwarpWithGrid(data, width, height, points, size.width, size.height, sampling),
+  width: size.width, height: size.height, paper: size.paper,
+  toPhoto: (u, v) => gridPosition(points, u, v),
+});
+
+function flatten(data, width, height, rough, page, { detail, sampling }) {
+  const { width: w, height: h } = surfaceLengths(rough);
   const size = sizeFromAspect(w / h, Math.max(w, h), detail);
-  const out = unwarpWithGrid(data, width, height, points, size.width, size.height, sampling);
-  return { data: out, width: size.width, height: size.height, paper: size.paper, method: "curved", toPhoto: (u, v) => gridPosition(points, u, v) };
+  const points = levelGrid(data, width, height, rough, page);
+  return { ...resample(data, width, height, points, size, sampling), method: "curved" };
 }
 
 // The whole picture is the page: only enlarged if it is small.
@@ -190,8 +199,8 @@ export async function oneClickFix(data, width, height, { predictGrid = null, fin
     const bent = curvature(points) / Math.max(w, h) > CURVED;
     const networkCorners = gridCorners(points);
     const flatCorners = corners && sameQuad(corners, networkCorners, CORNERS_AGREE) ? corners : inset(networkCorners, INSET);
-    result = bent ? flatten(data, width, height, points, look) : straighten(data, width, height, flatCorners, look);
-  } else if (corners) result = straighten(data, width, height, corners, look);
+    result = bent ? flatten(data, width, height, points, page, look) : straighten(data, width, height, flatCorners, page, look);
+  } else if (corners) result = straighten(data, width, height, corners, page, look);
   const out = result ?? { data: new Uint8ClampedArray(data), width, height, paper: null, method: "none" };
   if (result && page?.sure) extendPaper(out.data, out.width, out.height, page, out.toPhoto);
   await clean(out);
@@ -202,5 +211,5 @@ export async function oneClickFix(data, width, height, { predictGrid = null, fin
     const inner = fastMin(page.mask, page.width, page.height, RIM);
     clearBorder(out.data, out.width, out.height, (x, y) => inner[maskIndex(page, out.toPhoto((x + 0.5) / out.width, (y + 0.5) / out.height))] === 1);
   } else if (result) clearBorder(out.data, out.width, out.height);
-  return { data: out.data, width: out.width, height: out.height, paper: out.paper, method: out.method, aiError, restoreError };
+  return { data: out.data, width: out.width, height: out.height, paper: out.paper, method: out.method, toPhoto: out.toPhoto, aiError, restoreError };
 }

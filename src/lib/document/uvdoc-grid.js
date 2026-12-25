@@ -16,6 +16,10 @@ export function gridToPixels(grid, region) {
   return points;
 }
 
+// A grid of points place(u, v), u and v from 0 to 1 across and down the page.
+export const planeGrid = (place) =>
+  Array.from({ length: GRID_ROWS * GRID_COLS }, (_, k) => place((k % GRID_COLS) / (GRID_COLS - 1), Math.floor(k / GRID_COLS) / (GRID_ROWS - 1)));
+
 export const gridPoint = (points, row, col) => points[row * GRID_COLS + col];
 
 export const gridCorners = (points) => [
