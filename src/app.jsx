@@ -2,6 +2,8 @@ import { useRef, useEffect, useCallback, useState } from "react";
 import { useScannerStore } from "./store/scanner-store";
 import { showToast, isValidPolygon } from "./lib/utils";
 import { getWorker, terminateWorker } from "./lib/image-worker-client";
+import { MODELS, scanPage } from "./lib/scan-page";
+import { scanAll } from "./lib/scan-all";
 import { processFiles } from "./lib/file-processor";
 import { exportSinglePage, exportAllAsPdf, shareAsPdf } from "./lib/export-pdf";
 import { useDropZone } from "./hooks/use-drop-zone";
@@ -12,13 +14,6 @@ import { PageSidebar } from "./components/page-sidebar";
 import { DocumentViewer } from "./components/document-viewer";
 import { ToolsPanel } from "./components/tools-panel";
 import { Dialog } from "./components/ui/dialog";
-
-const model = (name) => new URL(`models/${name}`, document.baseURI).href;
-const MODELS = {
-  modelUrl: model("uvdoc-v1.onnx"),
-  finderUrl: model("page-finder-v1.onnx"),
-  restoreUrl: model("magic-pro-v3.onnx"),
-};
 
 export default function App() {
   const [advanced, setAdvanced] = useState(false);
@@ -151,7 +146,7 @@ export default function App() {
         0,
         0,
       );
-      store.getState().pushEnhanceHistory({ src: page.src, width: page.width, height: page.height });
+      store.getState().pushEnhanceHistory(page);
       store
         .getState()
         .updatePage(page.id, { src: canvas.toDataURL("image/png") });
@@ -167,48 +162,12 @@ export default function App() {
     const page = store.getState().activePage();
     if (!page) return;
 
-    const message = "Scanning the page...";
-    store.getState().setProcessing(true, message);
     try {
-      await waitForCanvas();
-
-      const canvas = canvasRef.current;
-      const ctx = canvas.getContext("2d");
-      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-
-      const result = await getWorker().process(
-        "oneClickFix",
-        {
-          imageData: imageData.data,
-          width: canvas.width,
-          height: canvas.height,
-          style: "magic",
-          ...MODELS,
-        },
-        ({ stage, fraction }) => {
-          const percent = fraction == null ? "" : ` ${Math.round(fraction * 100)}%`;
-          const downloading = { download: "page-flattening AI", "restore-download": "page-cleaning AI" }[stage];
-          store.getState().setProcessing(
-            true,
-            !downloading ? `${message}${percent}` : fraction === 1 ? message : `Downloading the ${downloading} (first time only)...${percent}`,
-          );
-        },
-      );
-
-      const out = document.createElement("canvas");
-      out.width = result.width;
-      out.height = result.height;
-      out.getContext("2d").putImageData(
-        new ImageData(new Uint8ClampedArray(result.data), result.width, result.height),
-        0,
-        0,
-      );
-      store.getState().pushEnhanceHistory({ src: page.src, width: page.width, height: page.height });
-      store.getState().updatePage(page.id, {
-        src: out.toDataURL("image/png"),
-        width: result.width,
-        height: result.height,
-      });
+      const result = await scanPage(page, (message) => store.getState().setProcessing(true, message));
+      if (!store.getState().finishScan(page, result)) {
+        showToast("The page was changed meanwhile, so it was not scanned", true);
+        return;
+      }
       const { method, paper, aiError, restoreError } = result.info;
       const size = paper ? ` to ${paper}` : "";
       const outcome = {
@@ -226,13 +185,28 @@ export default function App() {
     }
   }, []);
 
+  // Scan All: every page not scanned yet; a second click stops it.
+  const handleScanAll = useCallback(async () => {
+    const { batch } = store.getState();
+    if (batch) {
+      store.setState({ batch: { ...batch, stopping: true } });
+      return;
+    }
+    const awake = navigator.wakeLock?.request("screen").catch(() => null); // a sleeping phone stops working
+    const { done, failed, reason, stopped } = await scanAll(store, scanPage);
+    (await awake)?.release();
+    const count = `${done} page${done === 1 ? "" : "s"} scanned`;
+    if (failed) showToast(`${count}, ${failed} failed: ${reason}`, true);
+    else showToast(stopped ? `Stopped: ${count}` : count);
+  }, []);
+
   // Step back: undo the last Scan (including its crop) or B&W
   const handleStepBack = useCallback(() => {
     const s = store.getState();
     const page = s.activePage();
     if (!page || s.enhanceHistory.length === 0) return;
     const previous = s.enhanceHistory[s.enhanceHistory.length - 1];
-    store.getState().updatePage(page.id, { src: previous.src, width: previous.width, height: previous.height });
+    store.getState().updatePage(page.id, previous);
     store.getState().popEnhanceHistory();
   }, []);
 
@@ -244,6 +218,7 @@ export default function App() {
       src: page.originalSrc,
       width: page.originalWidth,
       height: page.originalHeight,
+      scanned: false,
     });
     store.getState().setCropMode(false);
     useScannerStore.setState({ paintHistory: [], enhanceHistory: [] });
@@ -388,6 +363,7 @@ export default function App() {
       src: page.originalSrc,
       width: page.originalWidth,
       height: page.originalHeight,
+      scanned: false,
     });
     useScannerStore.setState({ paintHistory: [] });
   }, []);
@@ -439,6 +415,7 @@ export default function App() {
         />
         <ToolsPanel
           onScan={handleScan}
+          onScanAll={handleScanAll}
           onBlackAndWhite={handleBlackAndWhite}
           onStepBack={handleStepBack}
           onResetAll={handleResetAll}

@@ -2,12 +2,16 @@ import { create } from 'zustand';
 import { storage } from '../lib/page-storage';
 import { showToast } from '../lib/utils';
 
+// What the browser's storage holds, so that only changed pages are written.
+const stored = new Map();
+
 export const useScannerStore = create((set, get) => ({
   pages: [],
   activePageId: null,
   zoom: 60,
   isProcessing: false,
   processingMessage: 'Processing...',
+  batch: null, // while Scan All runs: { pageId, message, stopping }
   rightPanelOpen: true,
   activeTool: 'enhance',
   enhanceHistory: [],
@@ -44,13 +48,9 @@ export const useScannerStore = create((set, get) => ({
       rightPanelOpen: true,
     }));
   },
-  // Entries are { src, width, height } so undoing a crop restores the size.
-  pushEnhanceHistory: (entry) =>
-    set((s) => ({
-      enhanceHistory: s.enhanceHistory.length >= 20
-        ? [...s.enhanceHistory.slice(1), entry]
-        : [...s.enhanceHistory, entry],
-    })),
+  // Keeps what a step can change: the size too, so undoing a crop restores it.
+  pushEnhanceHistory: ({ src, width, height, scanned = false }) =>
+    set((s) => ({ enhanceHistory: [...s.enhanceHistory.slice(-19), { src, width, height, scanned }] })),
   popEnhanceHistory: () =>
     set((s) => ({ enhanceHistory: s.enhanceHistory.slice(0, -1) })),
   setCropMode: (v) => set({ cropMode: v, ...(v ? {} : { cropPoints: null }) }),
@@ -81,6 +81,16 @@ export const useScannerStore = create((set, get) => ({
     set((s) => ({
       pages: s.pages.map((p) => (p.id === id ? { ...p, ...changes } : p)),
     })),
+
+  // Puts a scan in place of the page it was made from; false if that page was
+  // changed or deleted meanwhile, as then it is left alone.
+  finishScan: (page, { src, width, height }) => {
+    const { pages, activePageId, pushEnhanceHistory, updatePage } = get();
+    if (pages.find((p) => p.id === page.id)?.src !== page.src) return false;
+    if (page.id === activePageId) pushEnhanceHistory(page);
+    updatePage(page.id, { src, width, height, scanned: true });
+    return true;
+  },
 
   deletePage: async (id) => {
     const { pages, activePageId } = get();
@@ -117,7 +127,10 @@ export const useScannerStore = create((set, get) => ({
     const { pages } = get();
     try {
       for (let i = 0; i < pages.length; i++) {
+        const last = stored.get(pages[i].id);
+        if (last?.page === pages[i] && last.order === i) continue;
         await storage.savePage({ ...pages[i], order: i });
+        stored.set(pages[i].id, { page: pages[i], order: i });
       }
     } catch (err) {
       console.error('Failed to save:', err);

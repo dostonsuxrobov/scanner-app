@@ -11,10 +11,6 @@ export function CropTool({ onExecuteCrop }) {
 
   return (
     <div className="space-y-2 wide:space-y-4">
-      <div className="hidden wide:block">
-        <h3 className="font-medium text-sm mb-1">Perspective Crop</h3>
-        <p className="text-xs text-muted-foreground">Drag the 4 corners to select your document. Corrects perspective automatically.</p>
-      </div>
       {!cropMode ? (
         <Button className="w-full" onClick={() => setCropMode(true)}>
           <Crop className="w-4 h-4 mr-2" /> Start Crop

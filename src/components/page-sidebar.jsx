@@ -1,4 +1,4 @@
-import { Camera, RotateCcw, RotateCw, Plus, Trash2 } from 'lucide-react';
+import { Camera, Loader2, RotateCcw, RotateCw, Plus, Trash2 } from 'lucide-react';
 import { Button } from './ui/button';
 import { cn } from '../lib/utils';
 import { useScannerStore } from '../store/scanner-store';
@@ -7,6 +7,7 @@ import { useScannerStore } from '../store/scanner-store';
 export function PageSidebar({ fileInputRef, cameraInputRef, onRotateLeft, onRotateRight }) {
   const pages = useScannerStore((s) => s.pages);
   const activePageId = useScannerStore((s) => s.activePageId);
+  const scanningId = useScannerStore((s) => s.batch?.pageId);
   const setActivePageId = useScannerStore((s) => s.setActivePageId);
   const activePage = useScannerStore((s) => s.activePage());
   const setDialog = useScannerStore((s) => s.setDialog);
@@ -75,6 +76,11 @@ export function PageSidebar({ fileInputRef, cameraInputRef, onRotateLeft, onRota
             )}
           >
             <img src={page.src} className="w-full h-full object-cover" alt={`Page ${idx + 1}`} />
+            {scanningId === page.id && (
+              <div className="absolute inset-0 bg-white/60 flex items-center justify-center">
+                <Loader2 className="w-5 h-5 animate-spin" />
+              </div>
+            )}
             <div className={cn('absolute top-0.5 right-0.5 wide:top-2 wide:right-2 transition-opacity wide:opacity-0 wide:group-hover:opacity-100 touch:opacity-100', activePageId !== page.id && 'touch:hidden')}>
               <Button variant="destructive" size="icon" className="h-6 w-6" onClick={(e) => handleDeletePage(e, page)} aria-label="Delete page">
                 <Trash2 className="w-3 h-3" />

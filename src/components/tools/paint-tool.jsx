@@ -20,15 +20,6 @@ export function PaintTool({ onUndo, onClearAll }) {
   return (
     <div className="space-y-4">
       <div>
-        <h3 className="font-medium text-sm mb-1">Correction Tool</h3>
-        <p className="text-xs text-muted-foreground">
-          {paintMode === 'brush'
-            ? 'Pick any color from the wheel; drag the slider for darker shades. Ctrl+Z to undo.'
-            : 'Alt+click (on a phone: tap once) to set source point, then drag to paint cloned pixels. Ctrl+Z to undo.'}
-        </p>
-      </div>
-
-      <div>
         <label className="text-xs font-medium mb-2 block">Mode</label>
         <div className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1">
           <button
@@ -75,7 +66,7 @@ export function PaintTool({ onUndo, onClearAll }) {
               </button>
             </>
           ) : (
-            <span className="flex-1 text-muted-foreground">Alt+click on the image to set source.</span>
+            <span className="flex-1 text-muted-foreground">Alt+click (on a phone: tap) the image to set source.</span>
           )}
         </div>
       )}

@@ -17,7 +17,7 @@ const TABS = [
 
 // Beside the page on a wide screen, where it can be folded away; below it on a
 // phone, with the tabs at the bottom, within reach of the thumb.
-export function ToolsPanel({ onScan, onBlackAndWhite, onStepBack, onResetAll, onExecuteCrop, onUndo, onClearPaint, onExport, onExportAll, onShare }) {
+export function ToolsPanel({ onScan, onScanAll, onBlackAndWhite, onStepBack, onResetAll, onExecuteCrop, onUndo, onClearPaint, onExport, onExportAll, onShare }) {
   const rightPanelOpen = useScannerStore((s) => s.rightPanelOpen);
   const setRightPanelOpen = useScannerStore((s) => s.setRightPanelOpen);
   const activeTool = useScannerStore((s) => s.activeTool);
@@ -51,7 +51,7 @@ export function ToolsPanel({ onScan, onBlackAndWhite, onStepBack, onResetAll, on
         <Separator className="hidden wide:block" />
         {activePage && (
           <div className={cn('p-3 space-y-2 max-h-[42dvh] overflow-y-auto wide:p-4 wide:space-y-4 wide:max-h-none wide:overflow-visible', !rightPanelOpen && 'wide:hidden')}>
-            {activeTool === 'enhance' && <EnhanceTool onScan={onScan} onBlackAndWhite={onBlackAndWhite} onStepBack={onStepBack} />}
+            {activeTool === 'enhance' && <EnhanceTool onScan={onScan} onScanAll={onScanAll} onBlackAndWhite={onBlackAndWhite} onStepBack={onStepBack} />}
             {activeTool === 'edit' && <CropTool onExecuteCrop={onExecuteCrop} />}
             {activeTool === 'paint' && <PaintTool onUndo={onUndo} onClearAll={onClearPaint} />}
             {activeTool === 'export' && <ExportTool onExport={onExport} onExportAll={onExportAll} onShare={onShare} />}

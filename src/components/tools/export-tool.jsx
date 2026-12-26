@@ -7,18 +7,15 @@ import { canShare } from '../../lib/export-pdf';
 export function ExportTool({ onExport, onExportAll, onShare }) {
   const pages = useScannerStore((s) => s.pages);
   const isProcessing = useScannerStore((s) => s.isProcessing);
+  const scanningAll = useScannerStore((s) => !!s.batch);
 
   return (
     <div className="space-y-3 wide:space-y-4">
       {canShare() && (
-        <Button className="hidden touch:inline-flex w-full h-11" onClick={onShare} disabled={isProcessing}>
+        <Button className="hidden touch:inline-flex w-full h-11" onClick={onShare} disabled={isProcessing || scanningAll}>
           <Share2 className="w-4 h-4 mr-2" /> Share as PDF{pages.length > 1 && ` (${pages.length} pages)`}
         </Button>
       )}
-      <div className="hidden wide:block">
-        <h3 className="font-medium text-sm mb-1">Export Current Page</h3>
-        <p className="text-xs text-muted-foreground">Save current page to device.</p>
-      </div>
       <div className="grid grid-cols-3 gap-3">
         {[
           { type: 'pdf', icon: <FileText className="w-6 h-6 text-red-500" />, label: 'PDF' },
@@ -31,14 +28,13 @@ export function ExportTool({ onExport, onExportAll, onShare }) {
           </button>
         ))}
       </div>
-      <p className="hidden wide:block text-[10px] text-muted-foreground text-center">PNG for best quality, JPG for smaller size</p>
       {pages.length > 1 && (
         <>
           <Separator />
           <div>
             <h3 className="font-medium text-sm mb-1">Export All Pages</h3>
             <p className="text-xs text-muted-foreground mb-3">Combine all pages into a single PDF.</p>
-            <Button className="w-full" onClick={onExportAll} disabled={isProcessing}>
+            <Button className="w-full" onClick={onExportAll} disabled={isProcessing || scanningAll}>
               <FileText className="w-4 h-4 mr-2" /> Export All as PDF ({pages.length} pages)
             </Button>
           </div>

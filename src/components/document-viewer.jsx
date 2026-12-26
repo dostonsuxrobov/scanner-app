@@ -8,8 +8,9 @@ import { CropOverlay } from './crop-overlay';
 export function DocumentViewer({ canvasRef, containerRef, viewerRef, fileInputRef, cameraInputRef }) {
   const activePage = useScannerStore((s) => s.activePage());
   const zoom = useScannerStore((s) => s.zoom);
-  const isProcessing = useScannerStore((s) => s.isProcessing);
-  const processingMessage = useScannerStore((s) => s.processingMessage);
+  const batch = useScannerStore((s) => (s.batch && s.batch.pageId === s.activePageId ? s.batch : null)); // Scan All is at this page
+  const isProcessing = useScannerStore((s) => s.isProcessing) || !!batch;
+  const processingMessage = useScannerStore((s) => (s.isProcessing ? s.processingMessage : s.batch?.message));
   const activeTool = useScannerStore((s) => s.activeTool);
   const cropMode = useScannerStore((s) => s.cropMode);
   const brushColor = useScannerStore((s) => s.brushColor);
