@@ -29,7 +29,7 @@ import { maskBounds, maskIndex, outlineMatch, pageMask, pageShare } from "./page
 import { extendGrid } from "./extend-grid.js";
 import { levelGrid } from "./level-grid.js";
 import { fastMin } from "./fast-filters.js";
-import { gridCorners, gridOutline, planeGrid } from "./uvdoc-grid.js";
+import { GRID_COLS, GRID_ROWS, gridCorners, gridOutline, planeGrid } from "./uvdoc-grid.js";
 import { boundsShare, inset, regionAround, sameQuad } from "./page-quad.js";
 
 // Corners are pulled in slightly so no sliver of the background survives.
@@ -47,9 +47,13 @@ const CORNERS_AGREE = 0.04;
 // Grid deviation from a flat plane (share of the page's size) above which
 // the page counts as curved.
 const CURVED = 0.006;
-// A picture that is this much page needs no straightening: a scan, or a page
-// that was cropped by hand.
+// A picture that is this much page is a scan, a page that was cropped by hand,
+// or a photo taken from very close.
 const ALL_PAGE = 0.985;
+// It is a photo if half of its rows of print run at least this far up or down
+// (share of the width). Among 400 pictures, the photos that lean had 0.0156 or
+// more, 188 finished scans 0.0122 or less.
+const LEANING = 0.014;
 
 // The paper is found by its even light. Sunlight across a page can split it, and
 // another sheet can outshine it, so that find only counts when it matches the
@@ -100,6 +104,17 @@ function enlarge(data, width, height, { detail, sampling }) {
   const w = Math.round(width * scale), h = Math.round(height * scale);
   const out = scale > 1 ? applyPerspectiveTransform(data, width, height, corners, w, h, sampling) : new Uint8ClampedArray(data);
   return { data: out, width: w, height: h, paper: null, method: "whole" };
+}
+
+// The levelled grid of a picture that is all page, if its print is too crooked
+// for a scan; null otherwise.
+function levelledPhoto(data, width, height) {
+  const points = levelGrid(data, width, height, planeGrid((u, v) => ({ x: u * (width - 1), y: v * (height - 1) })));
+  const falls = Array.from({ length: GRID_ROWS }, (_, r) => {
+    const ys = points.slice(r * GRID_COLS + 2, (r + 1) * GRID_COLS - 2).map((p) => p.y); // near the sides it is a guess
+    return Math.max(...ys) - Math.min(...ys);
+  });
+  return falls.sort((a, b) => a - b)[GRID_ROWS >> 1] / width > LEANING ? points : null;
 }
 
 // The network finds the page itself, so it sees the whole photo. A small page
@@ -173,7 +188,9 @@ export async function oneClickFix(data, width, height, { predictGrid = null, fin
     page ??= pageMask(data, width, height);
   }
   const frame = [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: width, y: height }, { x: 0, y: height }];
-  if (page && outlineMatch(page, frame) >= ALL_PAGE) {
+  const allPage = page && outlineMatch(page, frame) >= ALL_PAGE;
+  const levelled = allPage ? levelledPhoto(data, width, height) : null;
+  if (allPage && !levelled) {
     const out = enlarge(data, width, height, look);
     await clean(out);
     return { ...out, aiError: null, restoreError };
@@ -200,7 +217,8 @@ export async function oneClickFix(data, width, height, { predictGrid = null, fin
     const networkCorners = gridCorners(points);
     const flatCorners = corners && sameQuad(corners, networkCorners, CORNERS_AGREE) ? corners : inset(networkCorners, INSET);
     result = bent ? flatten(data, width, height, points, page, look) : straighten(data, width, height, flatCorners, page, look);
-  } else if (corners) result = straighten(data, width, height, corners, page, look);
+  } else if (levelled) result = flatten(data, width, height, levelled, page, look);
+  else if (corners) result = straighten(data, width, height, corners, page, look);
   const out = result ?? { data: new Uint8ClampedArray(data), width, height, paper: null, method: "none" };
   if (result && page?.sure) extendPaper(out.data, out.width, out.height, page, out.toPhoto);
   await clean(out);

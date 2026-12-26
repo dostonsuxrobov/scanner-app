@@ -229,6 +229,25 @@ test("Magic Pro leaves the framing of a finished scan alone and only enlarges it
   assert.deepEqual([result.width, result.height], [1650, 2200]);
 });
 
+test("a page photographed so close that it fills the picture is still straightened", async () => {
+  const tilted = (lean) => image(W, H, (x, y) => (within(x, y - lean * x, 80, 100, 820, 1080) && (y - lean * x) % 30 < 8 && x % 50 < 38 ? [60, 64, 72] : [215, 220, 226]));
+  // Rows of print lie level when some rows of pixels are nearly all paper.
+  const gaps = ({ data, width, height }) => {
+    let clear = 0;
+    for (let y = Math.round(height * 0.2); y < height * 0.8; y++) {
+      let dark = 0;
+      for (let x = Math.round(width * 0.15); x < width * 0.85; x++) dark += data[(y * width + x) * 4] < 128;
+      clear += dark < width * 0.01;
+    }
+    return clear / (height * 0.6);
+  };
+  const photo = await oneClickFix(tilted(0.04), W, H, { style: "magic" });
+  assert.notEqual(photo.method, "whole");
+  assert.ok(gaps(photo) > 0.4, String(gaps(photo)));
+  const scan = await oneClickFix(tilted(0.004), W, H, { style: "magic" });
+  assert.equal(scan.method, "whole");
+});
+
 // A flat page grid over the given rectangle.
 const flatGrid = (x0, y0, x1, y1) =>
   Array.from({ length: GRID_ROWS * GRID_COLS }, (_, i) => ({
