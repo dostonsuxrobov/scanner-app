@@ -3,6 +3,12 @@ export default {
   content: ['./index.html', './src/**/*.{js,jsx}'],
   theme: {
     extend: {
+      screens: {
+        // Room for the panels beside the page: not on a phone held upright.
+        wide: { raw: '(min-width: 860px), (orientation: landscape) and (min-width: 640px)' },
+        short: { raw: '(max-height: 500px) and (orientation: landscape) and (min-width: 640px)' }, // a phone on its side
+        touch: { raw: '(pointer: coarse)' },
+      },
       colors: {
         border: 'hsl(var(--border))',
         input: 'hsl(var(--input))',

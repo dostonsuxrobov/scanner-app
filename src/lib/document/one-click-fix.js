@@ -1,5 +1,5 @@
-// One-click fix and Magic Pro: find the page, flatten it, and clean it like a
-// scan. They share everything but the look (`style`).
+// What the Scan button does: finds the page, flattens it, and cleans it. The app
+// uses the "magic" look (`style`); "clean" is a plainer one.
 //
 // `predictGrid(region)` (optional, async) runs a page-unwarping network
 // (UVDoc) on a region of the photo and returns its page grid in photo pixels,
@@ -11,7 +11,7 @@
 // page-finder.js). Without it, the page is found by its even light.
 //
 // `restore(data, width, height)` (optional, async) cleans the flattened page in
-// place with the Magic Pro network. Without it, or if it fails, the page is
+// place with the cleaning network. Without it, or if it fails, the page is
 // cleaned by rules instead.
 import { detectDocument } from "./detect-document.js";
 import { FINE_DETAIL, STANDARD_DETAIL, pageSize, sizeFromAspect } from "./output-size.js";

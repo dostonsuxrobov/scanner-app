@@ -3,7 +3,7 @@ import { useScannerStore } from "./store/scanner-store";
 import { showToast, isValidPolygon } from "./lib/utils";
 import { getWorker, terminateWorker } from "./lib/image-worker-client";
 import { processFiles } from "./lib/file-processor";
-import { exportSinglePage, exportAllAsPdf } from "./lib/export-pdf";
+import { exportSinglePage, exportAllAsPdf, shareAsPdf } from "./lib/export-pdf";
 import { useDropZone } from "./hooks/use-drop-zone";
 import { AdvancedEditor } from "./editor/ui/advanced-editor.jsx";
 import { fileKind } from "./editor/engine/io/file-kind.js";
@@ -27,6 +27,7 @@ export default function App() {
   const containerRef = useRef(null);
   const viewerRef = useRef(null);
   const fileInputRef = useRef(null);
+  const cameraInputRef = useRef(null);
 
   const store = useScannerStore;
   const pages = store((s) => s.pages);
@@ -41,7 +42,7 @@ export default function App() {
     return () => terminateWorker();
   }, []);
 
-  // Once there is a page, have Magic Pro ready by the time it is clicked.
+  // Once there is a page, have the scanner ready by the time it is clicked.
   const hasPages = pages.length > 0;
   useEffect(() => {
     if (hasPages) getWorker().process("warmUp", MODELS).catch(() => {}); // it is tried again when used
@@ -89,6 +90,14 @@ export default function App() {
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
+  // A photo just taken is the page to work on.
+  const handlePhoto = async (e) => {
+    const input = e.target;
+    const count = await addFiles(Array.from(input.files));
+    input.value = "";
+    if (count > 0) store.getState().setActivePageId(store.getState().pages.at(-1).id);
+  };
+
   // Drag and drop: into the editor while it is open, otherwise as pages.
   const dropFiles = useCallback(
     (files) => (advanced ? editorRef.current?.openFiles(files) : addFiles(files)),
@@ -114,18 +123,17 @@ export default function App() {
     });
   }, []);
 
-  // Scan: one incremental B&W contrast step on the current page
-  const handleScanStep = useCallback(async () => {
+  // B&W: one incremental contrast step on the current page
+  const handleBlackAndWhite = useCallback(async () => {
     const page = store.getState().activePage();
     if (!page) return;
 
-    store.getState().setProcessing(true, "Scanning...");
+    store.getState().setProcessing(true, "Making it black and white...");
     try {
       await waitForCanvas();
 
       const canvas = canvasRef.current;
       const ctx = canvas.getContext("2d");
-      const previousSrc = canvas.toDataURL("image/png");
       const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
 
       const result = await getWorker().process("scan", {
@@ -143,30 +151,29 @@ export default function App() {
         0,
         0,
       );
-      store.getState().pushEnhanceHistory({ src: previousSrc, width: canvas.width, height: canvas.height });
+      store.getState().pushEnhanceHistory({ src: page.src, width: page.width, height: page.height });
       store
         .getState()
         .updatePage(page.id, { src: canvas.toDataURL("image/png") });
     } catch (err) {
-      showToast(`Scan failed: ${err.message}`, true);
+      showToast(`B&W failed: ${err.message}`, true);
     } finally {
       store.getState().setProcessing(false);
     }
   }, []);
 
-  // One-click fix and Magic Pro: find the page's edges, straighten it, and
-  // clean it up in the chosen style ("clean" or "magic").
-  const fixPage = useCallback(async (style, name, message) => {
+  // Scan: find the page's edges, straighten it, and clean it up.
+  const handleScan = useCallback(async () => {
     const page = store.getState().activePage();
     if (!page) return;
 
+    const message = "Scanning the page...";
     store.getState().setProcessing(true, message);
     try {
       await waitForCanvas();
 
       const canvas = canvasRef.current;
       const ctx = canvas.getContext("2d");
-      const previous = { src: canvas.toDataURL("image/png"), width: canvas.width, height: canvas.height };
       const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
 
       const result = await getWorker().process(
@@ -175,15 +182,15 @@ export default function App() {
           imageData: imageData.data,
           width: canvas.width,
           height: canvas.height,
-          style,
-          ...(style === "magic" ? MODELS : { modelUrl: MODELS.modelUrl }),
+          style: "magic",
+          ...MODELS,
         },
         ({ stage, fraction }) => {
           const percent = fraction == null ? "" : ` ${Math.round(fraction * 100)}%`;
-          const downloading = { download: "page-flattening AI", "restore-download": "Magic Pro AI" }[stage];
+          const downloading = { download: "page-flattening AI", "restore-download": "page-cleaning AI" }[stage];
           store.getState().setProcessing(
             true,
-            !downloading ? `Magic Pro is rebuilding the page...${percent}` : fraction === 1 ? message : `Downloading the ${downloading} (first time only)...${percent}`,
+            !downloading ? `${message}${percent}` : fraction === 1 ? message : `Downloading the ${downloading} (first time only)...${percent}`,
           );
         },
       );
@@ -196,7 +203,7 @@ export default function App() {
         0,
         0,
       );
-      store.getState().pushEnhanceHistory(previous);
+      store.getState().pushEnhanceHistory({ src: page.src, width: page.width, height: page.height });
       store.getState().updatePage(page.id, {
         src: out.toDataURL("image/png"),
         width: result.width,
@@ -210,18 +217,16 @@ export default function App() {
         whole: "Page cleaned up",
         none: "Couldn't find the page — cleaned up the whole image",
       }[method];
-      if (restoreError) showToast(`${outcome} with the simpler filter (Magic Pro AI unavailable: ${restoreError})`);
+      if (restoreError) showToast(`${outcome} with the simpler filter (page-cleaning AI unavailable: ${restoreError})`);
       else showToast(aiError ? `${outcome} (AI flattening unavailable: ${aiError})` : outcome, !!aiError && method === "none");
     } catch (err) {
-      showToast(`${name} failed: ${err.message}`, true);
+      showToast(`Scan failed: ${err.message}`, true);
     } finally {
       store.getState().setProcessing(false);
     }
   }, []);
-  const handleOneClickFix = useCallback(() => fixPage("clean", "One-click fix", "Finding the page and cleaning it up..."), [fixPage]);
-  const handleMagicPro = useCallback(() => fixPage("magic", "Magic Pro", "Magic Pro is rebuilding the page..."), [fixPage]);
 
-  // Step back: undo the last Scan, One-click fix, or Magic Pro (including its crop)
+  // Step back: undo the last Scan (including its crop) or B&W
   const handleStepBack = useCallback(() => {
     const s = store.getState();
     const page = s.activePage();
@@ -409,16 +414,19 @@ export default function App() {
     }
   }, [pages]);
 
+  const handleShare = useCallback(() => shareAsPdf(store.getState().pages, activePage?.name), [activePage?.name]);
+
   return (
-    <div className="flex flex-col h-screen w-full bg-background font-sans">
+    <div className="flex flex-col h-screen supports-[height:100dvh]:h-dvh w-full bg-background font-sans">
       <Header advanced={advanced} onToggleMode={() => setAdvanced((v) => !v)} />
       <AdvancedEditor ref={editorRef} visible={advanced} />
       <div
-        className="flex-1 flex overflow-hidden"
+        className="flex-1 min-h-0 flex flex-col wide:flex-row overflow-hidden"
         style={advanced ? { display: "none" } : undefined}
       >
         <PageSidebar
           fileInputRef={fileInputRef}
+          cameraInputRef={cameraInputRef}
           onRotateLeft={() => rotateImage(-1)}
           onRotateRight={() => rotateImage(1)}
         />
@@ -427,18 +435,19 @@ export default function App() {
           containerRef={containerRef}
           viewerRef={viewerRef}
           fileInputRef={fileInputRef}
+          cameraInputRef={cameraInputRef}
         />
         <ToolsPanel
-          onScanStep={handleScanStep}
+          onScan={handleScan}
+          onBlackAndWhite={handleBlackAndWhite}
           onStepBack={handleStepBack}
-          onOneClickFix={handleOneClickFix}
-          onMagicPro={handleMagicPro}
           onResetAll={handleResetAll}
           onExecuteCrop={handleExecuteCrop}
           onUndo={handleUndo}
           onClearPaint={handleClearPaint}
           onExport={handleExport}
           onExportAll={handleExportAll}
+          onShare={handleShare}
         />
       </div>
       <input
@@ -449,6 +458,7 @@ export default function App() {
         multiple
         accept="image/*,application/pdf"
       />
+      <input type="file" ref={cameraInputRef} onChange={handlePhoto} className="hidden" accept="image/*" capture="environment" />
       <div id="toast" className="toast" />
       <Dialog
         open={dialog.open}

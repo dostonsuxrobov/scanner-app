@@ -135,18 +135,23 @@ function joinRows(lines, size) {
 // The slope of print around a point, as a function.
 function slopes(ink, w, h) {
   const across = Math.ceil((2 * w) / AREA.w), down = Math.ceil((2 * h) / AREA.h), found = new Float32Array(across * down);
-  const reach = Math.ceil(AREA.h / 2 + (STEEPEST * AREA.w) / 2) + 1, profile = new Float32Array(2 * reach + 1);
+  const reach = Math.ceil(AREA.h / 2 + (STEEPEST * AREA.w) / 2) + 1, profile = new Int32Array(2 * reach + 1);
+  const half = AREA.w / 2, room = AREA.w * AREA.h, xs = new Uint8Array(room), ys = new Uint8Array(room), drop = new Int32Array(AREA.w);
   for (let j = 0, n = 0; j < down; j++)
     for (let i = 0; i < across; i++, n++) {
       const cx = Math.round(((i + 0.5) * w) / across), cy = Math.round(((j + 0.5) * h) / down);
-      const xs = [], ys = [];
-      for (let y = Math.max(0, cy - AREA.h / 2); y < Math.min(h, cy + AREA.h / 2); y++)
-        for (let x = Math.max(0, cx - AREA.w / 2); x < Math.min(w, cx + AREA.w / 2); x++) if (ink[y * w + x]) xs.push(x - cx), ys.push(y - cy + reach);
-      if (xs.length < 150) continue;
+      const x0 = Math.max(0, cx - half), x1 = Math.min(w, cx + half), y1 = Math.min(h, cy + AREA.h / 2);
+      let count = 0;
+      for (let y = Math.max(0, cy - AREA.h / 2); y < y1; y++)
+        for (let x = x0, i = y * w + x0; x < x1; x++, i++) if (ink[i]) (xs[count] = x - cx + half), (ys[count++] = y - cy + reach);
+      if (count < 150) continue;
       const density = (slope) => {
+        for (let x = 0; x < AREA.w; x++) drop[x] = Math.round(slope * (half - x));
         profile.fill(0);
-        for (let k = 0; k < xs.length; k++) profile[Math.round(ys[k] - slope * xs[k])]++;
-        return profile.reduce((sum, v) => sum + v * v, 0);
+        for (let k = 0; k < count; k++) profile[ys[k] + drop[xs[k]]]++;
+        let sum = 0;
+        for (let k = 0; k < profile.length; k++) sum += profile[k] * profile[k];
+        return sum;
       };
       let best = density(0) * CLEARLY;
       for (let slope = FINE; slope <= STEEPEST + 1e-9; slope += FINE)

@@ -1,4 +1,4 @@
-// "Magic Pro": rebuilds a photographed page as a clean, high-contrast scan.
+// The "magic" look, for when the cleaning network can't be used: rebuilds a photographed page as a clean, high-contrast scan.
 //
 // Instead of adjusting the photo's pixels, the page is taken apart into three
 // layers, each is cleaned on its own, and the page is put back together:

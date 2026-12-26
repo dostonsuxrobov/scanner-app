@@ -8,7 +8,7 @@ import { loadUvdoc, uvdocPredictor } from '../lib/document/uvdoc-model.js';
 import { loadFinder, pageFinder } from '../lib/document/page-finder-model.js';
 import { loadRestorer, pageRestorer } from '../lib/document/restore-model.js';
 
-// ---- SCAN STEP ----
+// ---- B&W STEP ----
 // One incremental pass: desaturate to grayscale, then stretch
 // the [black, white] range to [0, 255]. Repeated application
 // pushes light pixels toward white and dark pixels toward black.
@@ -39,14 +39,14 @@ self.onmessage = async function (e) {
   try {
     if (type === 'scan') {
       const result = scanStep(data.imageData, data.width, data.height);
-      self.postMessage({ id, success: true, result, width: data.width, height: data.height });
+      self.postMessage({ id, success: true, result, width: data.width, height: data.height }, [result.buffer]);
     } else if (type === 'transform') {
       const result = applyPerspectiveTransform(
         data.sourceData, data.sourceWidth, data.sourceHeight,
         data.srcPoints, data.outputWidth, data.outputHeight,
       );
       if (result) {
-        self.postMessage({ id, success: true, result, width: data.outputWidth, height: data.outputHeight });
+        self.postMessage({ id, success: true, result, width: data.outputWidth, height: data.outputHeight }, [result.buffer]);
       } else {
         self.postMessage({ id, success: false, error: 'Transform failed — invalid polygon' });
       }

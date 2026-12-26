@@ -24,7 +24,7 @@ export function PaintTool({ onUndo, onClearAll }) {
         <p className="text-xs text-muted-foreground">
           {paintMode === 'brush'
             ? 'Pick any color from the wheel; drag the slider for darker shades. Ctrl+Z to undo.'
-            : 'Alt+click to set source point, then drag to paint cloned pixels. Ctrl+Z to undo.'}
+            : 'Alt+click (on a phone: tap once) to set source point, then drag to paint cloned pixels. Ctrl+Z to undo.'}
         </p>
       </div>
 

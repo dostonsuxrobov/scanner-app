@@ -20,7 +20,9 @@ class WorkerManager {
     return new Promise((resolve, reject) => {
       const id = ++this.jobId;
       this.pending.set(id, { resolve, reject, onProgress });
-      this.worker.postMessage({ type, id, data });
+      // The picture itself is handed over, not copied: the caller is done with it.
+      const pixels = data.imageData ?? data.sourceData;
+      this.worker.postMessage({ type, id, data }, pixels ? [pixels.buffer] : []);
     });
   }
 

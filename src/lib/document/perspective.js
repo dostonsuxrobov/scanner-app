@@ -1,7 +1,7 @@
 // Perspective (homography) warp of a quadrilateral onto a rectangle, with
 // bilinear sampling (or bicubic with `cubic`). Shared by the manual
-// perspective crop, One-click fix, and Magic Pro.
-import { sampleCubic } from "./cubic-sample.js";
+// perspective crop and by Scan.
+import { sampleCubicRow } from "./cubic-sample.js";
 
 function solveLinearSystem(A, b) {
   const n = b.length;
@@ -44,6 +44,7 @@ export function applyPerspectiveTransform(sourceData, sw, sh, srcPts, ow, oh, { 
   const H = computePerspectiveTransform(dstPts, srcPts);
   if (!H) return null;
   const dest = new Uint8ClampedArray(ow * oh * 4);
+  const xs = new Float64Array(cubic ? ow : 0), ys = new Float64Array(cubic ? ow : 0);
   for (let y = 0; y < oh; y++) {
     for (let x = 0; x < ow; x++) {
       // Sample at pixel centres so the page maps edge to edge.
@@ -53,12 +54,14 @@ export function applyPerspectiveTransform(sourceData, sw, sh, srcPts, ow, oh, { 
       const srcX = (H[0] * px + H[1] * py + H[2]) / denom - 0.5;
       const srcY = (H[3] * px + H[4] * py + H[5]) / denom - 0.5;
       const x0 = Math.floor(srcX), y0 = Math.floor(srcY);
-      if (Math.abs(denom) < 1e-10 || x0 < -1 || y0 < -1 || x0 >= sw || y0 >= sh) {
-        dest[idx] = dest[idx + 1] = dest[idx + 2] = dest[idx + 3] = 255;
+      const outside = Math.abs(denom) < 1e-10 || x0 < -1 || y0 < -1 || x0 >= sw || y0 >= sh;
+      if (cubic) {
+        xs[x] = outside ? NaN : srcX;
+        ys[x] = srcY;
         continue;
       }
-      if (cubic) {
-        sampleCubic(sourceData, sw, sh, srcX, srcY, dest, idx);
+      if (outside) {
+        dest[idx] = dest[idx + 1] = dest[idx + 2] = dest[idx + 3] = 255;
         continue;
       }
       const fx = srcX - x0, fy = srcY - y0;
@@ -72,6 +75,7 @@ export function applyPerspectiveTransform(sourceData, sw, sh, srcPts, ow, oh, { 
           sourceData[i01 + c] * (1 - fx) * fy +
           sourceData[i11 + c] * fx * fy;
     }
+    if (cubic) sampleCubicRow(sourceData, sw, sh, xs, ys, dest, y * ow * 4);
   }
   return dest;
 }

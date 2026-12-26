@@ -46,7 +46,9 @@ export async function restoreTiles(data, width, height, run, onProgress) {
       for (let y = row.from; y < row.to; y++)
         for (let x = column.from; x < column.to; x++) {
           const p = (y * width + x) * 4, i = (y - row.start) * w + x - column.start;
-          for (let c = 0; c < 3; c++) data[p + c] = output[c * plane + i] * 255; // the array clamps and rounds
+          data[p] = output[i] * 255; // the array clamps and rounds
+          data[p + 1] = output[plane + i] * 255;
+          data[p + 2] = output[2 * plane + i] * 255;
         }
       onProgress?.(++done / (rows.length * columns.length));
     }

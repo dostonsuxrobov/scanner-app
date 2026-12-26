@@ -6,6 +6,13 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   import.meta.url,
 ).toString();
 
+// Pictures every browser can show are kept as they are; writing a photo out
+// again as PNG takes seconds on a phone, and ten times the memory.
+const KEPT = ['image/jpeg', 'image/png', 'image/webp'];
+// The largest canvas an iPhone can be counted on to have is 16.7 megapixels.
+const PHONE_PIXELS = 16_000_000;
+const onPhone = matchMedia('(pointer: coarse)').matches;
+
 export async function processFiles(files, onPage, onProgress) {
   let processed = 0;
 
@@ -66,20 +73,25 @@ export async function processFiles(files, onPage, onProgress) {
                 reject(new Error('Image too large (max 100 megapixels)'));
                 return;
               }
-              const canvas = document.createElement('canvas');
-              canvas.width = img.width;
-              canvas.height = img.height;
-              canvas.getContext('2d').drawImage(img, 0, 0);
-              const src = canvas.toDataURL('image/png');
+              let src = ev.target.result;
+              let { width, height } = img;
+              const scale = onPhone ? Math.min(1, Math.sqrt(PHONE_PIXELS / (width * height))) : 1;
+              if (scale < 1 || !KEPT.includes(file.type)) {
+                const canvas = document.createElement('canvas');
+                canvas.width = width = Math.floor(width * scale);
+                canvas.height = height = Math.floor(height * scale);
+                canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+                src = scale < 1 ? canvas.toDataURL('image/jpeg', 0.95) : canvas.toDataURL('image/png');
+              }
               onPage({
                 id: makeId(),
                 src,
                 originalSrc: src,
-                originalWidth: img.width,
-                originalHeight: img.height,
+                originalWidth: width,
+                originalHeight: height,
                 name: file.name,
-                width: img.width,
-                height: img.height,
+                width,
+                height,
                 createdAt: Date.now(),
               });
               processed++;

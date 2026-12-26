@@ -1,4 +1,4 @@
-// The Magic Pro network: turns a photographed page into a clean scan. It runs
+// The cleaning network: turns a photographed page into a clean scan. It runs
 // on the graphics card or on the processor, whichever is faster here.
 import { fetchModel } from "./model-cache.js";
 import { loadGpuRuntime, loadRuntime } from "./onnx-runtime.js";
@@ -27,7 +27,7 @@ async function graphicsCard(bytes) {
     const engine = { ort, s: await ort.InferenceSession.create(bytes, { executionProviders: ["webgpu"] }) };
     return { ...engine, ms: await speed(engine) }; // some drivers only fail once used
   } catch (error) {
-    console.warn("Magic Pro can't use the graphics card:", error);
+    console.warn("The cleaning network can't use the graphics card:", error);
     return null;
   }
 }

@@ -8,12 +8,12 @@
 // and the light over everything else is filled in from the paper beside it.
 // Shadows are therefore light (and get removed) while fills keep their color.
 import { fastBlur, fastMin } from "./fast-filters.js";
-import { fillGaps } from "./fill-gaps.js";
+import { fillAllGaps } from "./fill-gaps.js";
 import { labelRegions } from "./regions.js";
 
 const EDGE = 0.028; // relative change per map pixel that separates areas
 const WALL = 1; // map pixels added to each side of an edge
-const MIN_AREA = 0.0004; // smaller areas (share of the map) are left to fillGaps
+const MIN_AREA = 0.0004; // smaller areas (share of the map) are left to fillAllGaps
 const LARGE_AREA = 0.12; // a plain bright area this big is paper, whatever its tone
 const MATCH = 0.06; // how closely another area must match the paper around it
 const MAX_TINT = 0.16; // light can be warm or cool, but not colorful
@@ -72,7 +72,7 @@ export function lightMap(maps, width, height) {
   let light = maps;
   for (let round = 0; round < ROUNDS; round++) {
     for (let i = 0; i < total; i++) known[i] = isPaper[labels[i]] && labels[i] ? 1 : 0;
-    light = maps.map((m) => fillGaps(m, known, width, height, radius, fastBlur));
+    light = fillAllGaps(maps, known, width, height, radius, fastBlur);
     // Areas as bright as the light over them, and of its color, are paper too.
     const ratios = maps.map((m, c) => areaMeans([m.map((v, i) => v / Math.max(1, light[c][i]))], labels, sizes)[0]);
     let grew = false;
@@ -92,6 +92,6 @@ export function lightMap(maps, width, height) {
     if (known[i] || labels[i]) continue;
     if (maps.every((m, c) => m[i] > light[c][i] * (1 - MATCH) && m[i] < light[c][i] * (1 + MATCH * 3))) known[i] = 1;
   }
-  light = maps.map((m) => fastBlur(fillGaps(m, known, width, height, radius, fastBlur), width, height, 2));
+  light = fillAllGaps(maps, known, width, height, radius, fastBlur).map((m) => fastBlur(m, width, height, 2));
   return { light, paper: known, areas: labels };
 }

@@ -65,10 +65,13 @@ function keepMap(width, height, page, toPhoto) {
 function coverAround(data, width, height, { keep, w }, color) {
   for (let y = 0, p = 0; y < height; y++) {
     const cy = Math.floor(y / CELL), t = y / CELL - cy;
-    for (let x = 0; x < width; x++, p += 4) {
-      const cx = Math.floor(x / CELL), s = x / CELL - cx, i = cy * w + cx;
-      const k = (keep[i] * (1 - s) + keep[i + 1] * s) * (1 - t) + (keep[i + w] * (1 - s) + keep[i + w + 1] * s) * t;
-      if (k < 1) for (let c = 0; c < 3; c++) data[p + c] = data[p + c] * k + color(x, y, c) * (1 - k);
+    for (let cx = 0, i = cy * w; cx * CELL < width; cx++, i++) {
+      const end = Math.min(width, (cx + 1) * CELL);
+      if (keep[i] === 1 && keep[i + 1] === 1 && keep[i + w] === 1 && keep[i + w + 1] === 1) { p += (end - cx * CELL) * 4; continue; }
+      for (let x = cx * CELL; x < end; x++, p += 4) {
+        const s = x / CELL - cx, k = (keep[i] * (1 - s) + keep[i + 1] * s) * (1 - t) + (keep[i + w] * (1 - s) + keep[i + w + 1] * s) * t;
+        if (k < 1) for (let c = 0; c < 3; c++) data[p + c] = data[p + c] * k + color(x, y, c) * (1 - k);
+      }
     }
   }
   return data;
@@ -80,7 +83,7 @@ export function whitenAround(data, width, height, page, toPhoto) {
 }
 
 // Lets the paper go on beyond the page's edge, over the desk, hands and
-// whatever the photo cuts off: the Magic Pro network then has no edge to
+// whatever the photo cuts off: the cleaning network then has no edge to
 // mistake for print. In place; whitenAround clears it afterwards.
 export function extendPaper(data, width, height, page, toPhoto) {
   const map = keepMap(width, height, page, toPhoto);

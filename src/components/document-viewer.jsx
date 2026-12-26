@@ -1,11 +1,11 @@
 import { useRef, useEffect, useCallback } from 'react';
-import { Image as ImageIcon, Loader2 } from 'lucide-react';
+import { Camera, Image as ImageIcon, Loader2 } from 'lucide-react';
 import { Button } from './ui/button';
 import { cn } from '../lib/utils';
 import { useScannerStore } from '../store/scanner-store';
 import { CropOverlay } from './crop-overlay';
 
-export function DocumentViewer({ canvasRef, containerRef, viewerRef, fileInputRef }) {
+export function DocumentViewer({ canvasRef, containerRef, viewerRef, fileInputRef, cameraInputRef }) {
   const activePage = useScannerStore((s) => s.activePage());
   const zoom = useScannerStore((s) => s.zoom);
   const isProcessing = useScannerStore((s) => s.isProcessing);
@@ -41,26 +41,36 @@ export function DocumentViewer({ canvasRef, containerRef, viewerRef, fileInputRe
     img.src = activePage.src;
   }, [activePage?.src]);
 
-  // Auto-fit zoom
+  // Auto-fit zoom: when a page is opened, and as long as nobody zooms by hand,
+  // whenever the page or the room for it changes size.
+  const fittedRef = useRef({ id: null, zoom: null });
   useEffect(() => {
-    if (activePage && containerRef.current) {
-      const c = containerRef.current;
-      const padding = 64;
+    const c = containerRef.current;
+    if (!activePage || !c) return;
+    const fit = () => {
+      const fitted = fittedRef.current, { zoom: now, setZoom } = useScannerStore.getState();
+      if (fitted.id === activePage.id && fitted.zoom !== now) return;
+      const padding = 2 * parseFloat(getComputedStyle(c.firstElementChild).paddingLeft);
       const availW = c.clientWidth - padding;
       const availH = c.clientHeight - padding;
-      if (availW > 0 && availH > 0) {
-        const scale = Math.min(availW / activePage.width, availH / activePage.height);
-        useScannerStore.getState().setZoom(Math.floor(scale * 95));
-      }
-    }
-  }, [activePage?.id]);
+      if (availW <= 0 || availH <= 0) return;
+      const scale = Math.min(availW / activePage.width, availH / activePage.height);
+      const zoom = Math.floor(scale * 950) / 10;
+      fittedRef.current = { id: activePage.id, zoom };
+      if (zoom !== now) setZoom(zoom);
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(c);
+    return () => watch.disconnect();
+  }, [activePage?.id, activePage?.width, activePage?.height]);
 
   // Init crop points
   useEffect(() => {
-    if (cropMode && activePage && viewerRef.current) {
-      const pts = useScannerStore.getState().cropPoints;
+    if (cropMode && activePage) {
+      const { cropPoints: pts, zoom: now } = useScannerStore.getState();
       if (!pts) {
-        const rect = viewerRef.current.getBoundingClientRect();
+        const rect = { width: (activePage.width * now) / 100, height: (activePage.height * now) / 100 };
         const pad = Math.min(rect.width, rect.height) * 0.1;
         useScannerStore.getState().setCropPoints([
           { x: pad, y: pad },
@@ -72,11 +82,25 @@ export function DocumentViewer({ canvasRef, containerRef, viewerRef, fileInputRe
     }
   }, [cropMode, activePage]);
 
-  // Wheel zoom — anchored on cursor so the point under the mouse stays put
+  // Zooming with the wheel or two fingers: the point under the cursor, or
+  // between the fingers, stays under it.
   useEffect(() => {
     const container = containerRef.current;
     const viewer = viewerRef.current;
     if (!container || !viewer || !activePage) return;
+
+    const zoomAround = (from, to, newZoom) => {
+      const rect = viewer.getBoundingClientRect();
+      const factor = newZoom / useScannerStore.getState().zoom;
+      const left = to.x - (from.x - rect.left) * factor;
+      const top = to.y - (from.y - rect.top) * factor;
+      useScannerStore.getState().setZoom(newZoom);
+      requestAnimationFrame(() => {
+        const now = viewer.getBoundingClientRect();
+        container.scrollLeft += now.left - left;
+        container.scrollTop += now.top - top;
+      });
+    };
 
     const handleWheel = (e) => {
       if (useScannerStore.getState().activeTool === 'edit') return;
@@ -87,24 +111,32 @@ export function DocumentViewer({ canvasRef, containerRef, viewerRef, fileInputRe
       const newZoom = Math.max(10, Math.min(400, Math.round(currentZoom * factor)));
       if (newZoom === currentZoom) return;
 
-      const viewerRect = viewer.getBoundingClientRect();
-      const offsetInViewerX = e.clientX - viewerRect.left;
-      const offsetInViewerY = e.clientY - viewerRect.top;
-      const actualFactor = newZoom / currentZoom;
-      const targetViewerLeft = e.clientX - offsetInViewerX * actualFactor;
-      const targetViewerTop = e.clientY - offsetInViewerY * actualFactor;
+      const at = { x: e.clientX, y: e.clientY };
+      zoomAround(at, at, newZoom);
+    };
 
-      useScannerStore.getState().setZoom(newZoom);
-
-      requestAnimationFrame(() => {
-        const newRect = viewer.getBoundingClientRect();
-        container.scrollLeft += newRect.left - targetViewerLeft;
-        container.scrollTop += newRect.top - targetViewerTop;
-      });
+    let pinch = null;
+    const between = ([a, b]) => ({ x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2, apart: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) });
+    const handleTouchStart = (e) => {
+      const { activeTool: tool, zoom: now } = useScannerStore.getState();
+      pinch = e.touches.length === 2 && tool !== 'paint' ? { at: between(e.touches), apart: between(e.touches).apart, zoom: now } : null;
+    };
+    const handleTouchMove = (e) => {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      const at = between(e.touches);
+      zoomAround(pinch.at, at, Math.max(5, Math.min(400, (pinch.zoom * at.apart) / pinch.apart)));
+      pinch.at = at;
     };
 
     container.addEventListener('wheel', handleWheel, { passive: false });
-    return () => container.removeEventListener('wheel', handleWheel);
+    container.addEventListener('touchstart', handleTouchStart, { passive: true });
+    container.addEventListener('touchmove', handleTouchMove, { passive: false });
+    return () => {
+      container.removeEventListener('wheel', handleWheel);
+      container.removeEventListener('touchstart', handleTouchStart);
+      container.removeEventListener('touchmove', handleTouchMove);
+    };
   }, [activePage?.id]);
 
   // Right-drag pan — adjusts container scroll while right mouse is held
@@ -172,11 +204,11 @@ export function DocumentViewer({ canvasRef, containerRef, viewerRef, fileInputRe
       if (brushCursorRef.current) brushCursorRef.current.style.display = 'none';
     };
 
-    viewer.addEventListener('mousemove', onMove);
-    viewer.addEventListener('mouseleave', onLeave);
+    viewer.addEventListener('pointermove', onMove);
+    viewer.addEventListener('pointerleave', onLeave);
     return () => {
-      viewer.removeEventListener('mousemove', onMove);
-      viewer.removeEventListener('mouseleave', onLeave);
+      viewer.removeEventListener('pointermove', onMove);
+      viewer.removeEventListener('pointerleave', onLeave);
     };
   }, [activeTool, cropMode, activePage?.id]);
 
@@ -199,8 +231,8 @@ export function DocumentViewer({ canvasRef, containerRef, viewerRef, fileInputRe
   }, []);
 
   // Paint handlers
-  const handleMouseDown = useCallback((e) => {
-    if (e.button !== 0) return;
+  const handleDrawStart = useCallback((e) => {
+    if (e.button !== 0 || !e.isPrimary) return;
     if (activeTool !== 'paint' || cropMode || !activePage) return;
     const canvas = canvasRef.current;
     const rect = canvas.getBoundingClientRect();
@@ -209,8 +241,9 @@ export function DocumentViewer({ canvasRef, containerRef, viewerRef, fileInputRe
     const px = (e.clientX - rect.left) * sx;
     const py = (e.clientY - rect.top) * sy;
 
-    // Alt+click in clone mode sets the source point instead of painting
-    if (paintMode === 'clone' && e.altKey) {
+    // Alt+click in clone mode sets the source point instead of painting; so
+    // does a finger's first tap, as a phone has no Alt key
+    if (paintMode === 'clone' && (e.altKey || (e.pointerType === 'touch' && !useScannerStore.getState().cloneSource))) {
       setCloneSource({ x: px, y: py });
       return;
     }
@@ -249,8 +282,8 @@ export function DocumentViewer({ canvasRef, containerRef, viewerRef, fileInputRe
     isPaintingRef.current = true;
   }, [activeTool, cropMode, activePage, brushColor, brushSize, paintMode, setCloneSource, stampClone, pushPaintHistory]);
 
-  const handleMouseMove = useCallback((e) => {
-    if (!isPaintingRef.current) return;
+  const handleDrawMove = useCallback((e) => {
+    if (!isPaintingRef.current || !e.isPrimary) return;
     const canvas = canvasRef.current;
     const rect = canvas.getBoundingClientRect();
     const sx = canvas.width / rect.width;
@@ -282,7 +315,7 @@ export function DocumentViewer({ canvasRef, containerRef, viewerRef, fileInputRe
     ctx.stroke();
   }, [paintMode, brushSize, stampClone]);
 
-  const handleMouseUp = useCallback(() => {
+  const handleDrawEnd = useCallback(() => {
     if (isPaintingRef.current) {
       isPaintingRef.current = false;
       cloneStrokeRef.current.snapshotCanvas = null;
@@ -296,7 +329,7 @@ export function DocumentViewer({ canvasRef, containerRef, viewerRef, fileInputRe
 
   if (!activePage) {
     return (
-      <main ref={containerRef} id="main-content" className="flex-1 bg-muted/10 bg-dot-pattern overflow-hidden flex items-center justify-center">
+      <main ref={containerRef} id="main-content" className="flex-1 min-h-0 min-w-0 bg-muted/10 bg-dot-pattern overflow-hidden flex items-center justify-center">
         <div className="text-center">
           <div className="w-16 h-16 bg-muted rounded-2xl flex items-center justify-center mx-auto mb-4">
             <ImageIcon className="w-8 h-8 text-muted-foreground" />
@@ -305,9 +338,14 @@ export function DocumentViewer({ canvasRef, containerRef, viewerRef, fileInputRe
           <p className="text-sm text-muted-foreground mt-1 max-w-xs mx-auto">
             Upload a PDF or Image to start editing, enhancing, and exporting.
           </p>
-          <Button className="mt-4" onClick={() => fileInputRef.current?.click()}>
-            Upload File
-          </Button>
+          <div className="mt-4 flex flex-col items-center gap-2">
+            <Button className="hidden touch:inline-flex w-44 h-11" onClick={() => cameraInputRef.current?.click()}>
+              <Camera className="w-4 h-4 mr-2" /> Take Photo
+            </Button>
+            <Button className="touch:w-44 touch:h-11" onClick={() => fileInputRef.current?.click()}>
+              Upload File
+            </Button>
+          </div>
           <p className="text-xs text-muted-foreground mt-2">Max 50MB per file · PDF limit: 100 pages</p>
         </div>
       </main>
@@ -322,22 +360,23 @@ export function DocumentViewer({ canvasRef, containerRef, viewerRef, fileInputRe
     <main
       ref={containerRef}
       id="main-content"
-      className="flex-1 bg-muted/10 bg-dot-pattern overflow-auto"
+      className="flex-1 min-h-0 min-w-0 bg-muted/10 bg-dot-pattern overflow-auto"
+      style={{ touchAction: 'pan-x pan-y' }}
       onMouseDown={handlePanStart}
       onContextMenu={handleContextMenu}
     >
       <div
-        className="min-w-full min-h-full flex items-center justify-center p-8"
-        style={{ minWidth: displayW + 64, minHeight: displayH + 64 }}
+        className="w-max min-w-full min-h-full flex items-center justify-center p-3 wide:p-8 short:p-3"
       >
         <div
           ref={viewerRef}
           className="relative shadow-xl bg-white flex-shrink-0"
-          style={{ width: displayW, height: displayH }}
-          onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
-          onMouseLeave={handleMouseUp}
+          style={{ width: displayW, height: displayH, touchAction: activeTool === 'paint' && !cropMode ? 'none' : undefined }}
+          onPointerDown={handleDrawStart}
+          onPointerMove={handleDrawMove}
+          onPointerUp={handleDrawEnd}
+          onPointerLeave={handleDrawEnd}
+          onPointerCancel={handleDrawEnd}
         >
           <canvas
             ref={canvasRef}
@@ -387,8 +426,8 @@ export function DocumentViewer({ canvasRef, containerRef, viewerRef, fileInputRe
           )}
           {isProcessing && (
             <div className="absolute inset-0 bg-white/50 backdrop-blur-[2px] flex items-center justify-center z-30">
-              <div className="bg-white px-6 py-3 rounded-full shadow-lg border flex items-center gap-3">
-                <Loader2 className="w-4 h-4 animate-spin" />
+              <div className="bg-white px-6 py-3 mx-2 rounded-3xl shadow-lg border flex items-center gap-3">
+                <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
                 <span className="text-sm font-medium">{processingMessage}</span>
               </div>
             </div>

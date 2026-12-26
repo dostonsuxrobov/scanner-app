@@ -28,7 +28,12 @@ export const useScannerStore = create((set, get) => ({
   },
 
   // Setters
-  setZoom: (fn) => set((s) => ({ zoom: typeof fn === 'function' ? fn(s.zoom) : fn })),
+  // Crop corners are kept in screen pixels, so they move along.
+  setZoom: (fn) =>
+    set((s) => {
+      const zoom = typeof fn === 'function' ? fn(s.zoom) : fn, by = zoom / s.zoom;
+      return { zoom, cropPoints: s.cropPoints && s.cropPoints.map((p) => ({ x: p.x * by, y: p.y * by })) };
+    }),
   setActivePageId: (id) => set({ activePageId: id, cropMode: false, cropPoints: null, paintHistory: [], enhanceHistory: [], cloneSource: null }),
   setProcessing: (isProcessing, msg) => set({ isProcessing, ...(msg ? { processingMessage: msg } : {}) }),
   setActiveTool: (tool) => {

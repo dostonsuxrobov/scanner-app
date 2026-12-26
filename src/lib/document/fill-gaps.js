@@ -5,17 +5,28 @@
 import { boxBlur } from "./filters.js";
 
 export function fillGaps(values, known, width, height, radius, blur = boxBlur) {
-  const out = Float32Array.from(values);
-  const have = Float32Array.from(known, (k) => (k ? 1 : 0));
-  if (!have.some(Boolean)) return out;
-  for (let r = Math.max(1, radius); have.some((h) => h < 1); r *= 2) {
-    const weighted = blur(out.map((v, i) => v * have[i]), width, height, r);
+  return fillAllGaps([values], known, width, height, radius, blur)[0];
+}
+
+// The same for several maps with the same gaps.
+export function fillAllGaps(maps, known, width, height, radius, blur = boxBlur) {
+  const outs = maps.map((values) => Float32Array.from(values)), n = width * height;
+  const have = new Float32Array(n), weighted = new Float32Array(n);
+  let missing = n;
+  for (let i = 0; i < n; i++) if (known[i]) (have[i] = 1), missing--;
+  if (missing === n) return outs;
+  for (let r = Math.max(1, radius); missing; r *= 2) {
     const weight = blur(have, width, height, r);
-    for (let i = 0; i < out.length; i++) {
-      if (have[i] === 1 || weight[i] < 1e-4) continue;
-      out[i] = weighted[i] / weight[i];
+    const sums = outs.map((out) => {
+      for (let i = 0; i < n; i++) weighted[i] = have[i] ? out[i] : 0;
+      return blur(weighted, width, height, r);
+    });
+    for (let i = 0; i < n; i++) {
+      if (have[i] || weight[i] < 1e-4) continue;
+      for (let c = 0; c < outs.length; c++) outs[c][i] = sums[c][i] / weight[i];
       have[i] = 1;
+      missing--;
     }
   }
-  return out;
+  return outs;
 }

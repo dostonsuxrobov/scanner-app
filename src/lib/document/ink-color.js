@@ -1,4 +1,4 @@
-// Gives colored print its color back where the Magic Pro network drew it black:
+// Gives colored print its color back where the cleaning network drew it black:
 // it is unsure of thin, faded red. The photo decides, word by word, with its
 // light and any haze over the page taken out. Bluish print is left as the
 // network drew it, because black print in the shade looks just like it.
@@ -24,7 +24,8 @@ function halve(result, photo, width, height) {
     for (let x = 0; x < w; x++, o += 4) {
       const first = (2 * y * width + 2 * x) * 4, right = 2 * x + 1 < width ? 4 : 0, below = 2 * y + 1 < height ? width * 4 : 0;
       let best = first, least = Infinity;
-      for (const p of [first, first + right, first + below, first + right + below]) {
+      for (let k = 0; k < 4; k++) {
+        const p = first + (k & 1 ? right : 0) + (k & 2 ? below : 0);
         const high = Math.max(result[p], result[p + 1], result[p + 2]);
         if (high < least) (least = high), (best = p);
       }
@@ -68,8 +69,8 @@ export function restoreInkColor(result, photo, width, height) {
     return share ? color.map((v) => share * LIGHTEST * clamp01((v - floor) / (r - floor))) : null;
   });
   if (!colors.some(Boolean)) return result;
-  for (let p = 0, i = 0; i < width * height; i++, p += 4) {
-    const x = i % width, color = colors[labels[((i - x) / width >> 1) * w + (x >> 1)]];
+  for (let i = 0, p = 0; i < width * height; i++, p += 4) {
+    const x = i % width, a = labels[((i - x) / width >> 1) * w + (x >> 1)], color = a ? colors[a] : null;
     if (!color) continue;
     if (result[p] - Math.max(result[p + 1], result[p + 2]) > DRAWN * 255) continue;
     const high = Math.max(result[p], result[p + 1], result[p + 2]);

@@ -15,9 +15,12 @@ export function CropOverlay({ viewerRef }) {
   const pathData = `M ${cropPoints[0].x} ${cropPoints[0].y} L ${cropPoints[1].x} ${cropPoints[1].y} L ${cropPoints[2].x} ${cropPoints[2].y} L ${cropPoints[3].x} ${cropPoints[3].y} Z`;
   const strokeColor = valid ? 'hsl(240,5.9%,10%)' : 'hsl(0,84.2%,60.2%)';
 
-  const handleMouseDown = (index, e) => {
+  const handleGrab = (index, e) => {
     e.preventDefault();
     e.stopPropagation();
+    // A finger rarely lands on the middle of a corner: keep it that far off.
+    const { left, top } = viewerRef.current.getBoundingClientRect();
+    const offX = cropPoints[index].x - (e.clientX - left), offY = cropPoints[index].y - (e.clientY - top);
 
     const onMove = (ev) => {
       const rect = viewerRef.current?.getBoundingClientRect();
@@ -25,20 +28,22 @@ export function CropOverlay({ viewerRef }) {
       setCropPoints((prev) => {
         const pts = [...prev];
         pts[index] = {
-          x: Math.max(0, Math.min(ev.clientX - rect.left, rect.width)),
-          y: Math.max(0, Math.min(ev.clientY - rect.top, rect.height)),
+          x: Math.max(0, Math.min(ev.clientX - rect.left + offX, rect.width)),
+          y: Math.max(0, Math.min(ev.clientY - rect.top + offY, rect.height)),
         };
         return pts;
       });
     };
 
     const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
 
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   return (
@@ -56,7 +61,7 @@ export function CropOverlay({ viewerRef }) {
         <line x1={(cropPoints[0].x + cropPoints[3].x) / 2} y1={(cropPoints[0].y + cropPoints[3].y) / 2} x2={(cropPoints[1].x + cropPoints[2].x) / 2} y2={(cropPoints[1].y + cropPoints[2].y) / 2} stroke={strokeColor} strokeWidth="1" strokeDasharray="4,4" opacity="0.5" />
       </svg>
       {cropPoints.map((point, i) => (
-        <div key={i} className="crop-handle" style={{ left: point.x, top: point.y }} onMouseDown={(e) => handleMouseDown(i, e)} tabIndex={0} role="slider" aria-label={`Crop corner ${i + 1}`} />
+        <div key={i} className="crop-handle" style={{ left: point.x, top: point.y }} onPointerDown={(e) => handleGrab(i, e)} tabIndex={0} role="slider" aria-label={`Crop corner ${i + 1}`} />
       ))}
       {!valid && (
         <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-destructive text-destructive-foreground px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-2">

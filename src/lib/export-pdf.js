@@ -27,7 +27,7 @@ export function exportSinglePage(canvas, name, type) {
   }
 }
 
-export async function exportAllAsPdf(pages, onProgress) {
+async function pdfOf(pages, onProgress) {
   let doc = null;
 
   for (let i = 0; i < pages.length; i++) {
@@ -50,6 +50,37 @@ export async function exportAllAsPdf(pages, onProgress) {
     doc.addImage(toPdfJpeg(img), 'JPEG', 0, 0, page.width, page.height);
   }
 
-  doc.save('document-all-pages.pdf');
+  return doc;
+}
+
+export async function exportAllAsPdf(pages, onProgress) {
+  (await pdfOf(pages, onProgress)).save('document-all-pages.pdf');
   showToast(`Exported ${pages.length} page(s) as PDF`);
+}
+
+// Whether this device can hand a PDF to another app (mail, chat, ...).
+export const canShare = () => {
+  try {
+    return !!navigator.canShare?.({ files: [new File([''], 'a.pdf', { type: 'application/pdf' })] });
+  } catch {
+    return false;
+  }
+};
+
+// All pages as one PDF, to any app the person picks. Where that is refused, the
+// PDF is saved instead.
+export async function shareAsPdf(pages, name) {
+  try {
+    const doc = await pdfOf(pages);
+    const file = `${pages.length > 1 ? 'document-all-pages' : `doc-${name}`}.pdf`;
+    try {
+      await navigator.share({ files: [new File([doc.output('blob')], file, { type: 'application/pdf' })] });
+    } catch (err) {
+      if (err.name === 'AbortError') return; // closed without picking an app
+      doc.save(file);
+      showToast('Saved as PDF');
+    }
+  } catch (err) {
+    showToast(`Sharing failed: ${err.message}`, true);
+  }
 }

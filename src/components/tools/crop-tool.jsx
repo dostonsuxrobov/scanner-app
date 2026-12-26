@@ -10,8 +10,8 @@ export function CropTool({ onExecuteCrop }) {
   const isProcessing = useScannerStore((s) => s.isProcessing);
 
   return (
-    <div className="space-y-4">
-      <div>
+    <div className="space-y-2 wide:space-y-4">
+      <div className="hidden wide:block">
         <h3 className="font-medium text-sm mb-1">Perspective Crop</h3>
         <p className="text-xs text-muted-foreground">Drag the 4 corners to select your document. Corrects perspective automatically.</p>
       </div>
@@ -28,7 +28,7 @@ export function CropTool({ onExecuteCrop }) {
             <Check className="w-4 h-4 mr-2" /> Apply Crop
           </Button>
           <Button variant="ghost" className="w-full text-destructive hover:text-destructive" onClick={() => setCropMode(false)}>
-            Cancel (Esc)
+            Cancel<span className="hidden wide:inline">&nbsp;(Esc)</span>
           </Button>
         </div>
       )}

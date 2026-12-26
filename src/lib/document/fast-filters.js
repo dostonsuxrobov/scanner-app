@@ -1,97 +1,102 @@
 // Separable single-channel filters on Float32 images whose cost doesn't grow
 // with the radius, for full-resolution work. Edges use the pixels available.
 
-const BLOCK = 32;
+// Both directions run row by row through memory, which the cache likes: along
+// the columns, a whole row of windows moves down at once.
 
-function transpose(src, width, height) {
-  const out = new Float32Array(src.length);
-  for (let y0 = 0; y0 < height; y0 += BLOCK)
-    for (let x0 = 0; x0 < width; x0 += BLOCK) {
-      const y1 = Math.min(height, y0 + BLOCK), x1 = Math.min(width, x0 + BLOCK);
-      for (let y = y0; y < y1; y++) {
-        const row = y * width;
-        for (let x = x0, o = x0 * height + y; x < x1; x++, o += height) out[o] = src[row + x];
-      }
+function meanAcross(src, width, height, radius) {
+  const out = new Float32Array(src.length), r = Math.min(radius, width - 1);
+  for (let y = 0, start = 0; y < height; y++, start += width) {
+    let sum = 0;
+    for (let i = 0; i < r; i++) sum += src[start + i];
+    const end = start + width;
+    for (let i = start, count = r; i < end; i++) {
+      if (i + r < end) (sum += src[i + r]), count++;
+      if (i - r > start) (sum -= src[i - r - 1]), count--;
+      out[i] = sum / count;
     }
-  return out;
-}
-
-function alongRows(src, width, height, line) {
-  const out = new Float32Array(src.length);
-  for (let y = 0; y < height; y++) line(src, out, y * width, width);
-  return out;
-}
-
-// Runs `line(src, dst, start, length)` over every row, then every column
-// (as rows of the transposed image, which is far kinder to the cache).
-function separable(src, width, height, line) {
-  const columns = transpose(alongRows(src, width, height, line), width, height);
-  return transpose(alongRows(columns, height, width, line), height, width);
-}
-
-const meanLine = (radius) => (from, to, start, length) => {
-  const r = Math.min(radius, length - 1);
-  let sum = 0;
-  for (let i = 0; i < r; i++) sum += from[start + i];
-  const end = start + length;
-  for (let i = start, count = r; i < end; i++) {
-    if (i + r < end) (sum += from[i + r]), count++;
-    if (i - r > start) (sum -= from[i - r - 1]), count--;
-    to[i] = sum / count;
   }
-};
+  return out;
+}
+
+function meanDown(src, width, height, radius) {
+  const out = new Float32Array(src.length), r = Math.min(radius, height - 1), sums = new Float64Array(width);
+  const add = (y) => { for (let x = 0, i = y * width; x < width; x++, i++) sums[x] += src[i]; };
+  for (let y = 0; y < r; y++) add(y);
+  for (let y = 0, count = r; y < height; y++) {
+    if (y + r < height) add(y + r), count++;
+    if (y > r) {
+      for (let x = 0, i = (y - r - 1) * width; x < width; x++, i++) sums[x] -= src[i];
+      count--;
+    }
+    for (let x = 0, i = y * width; x < width; x++, i++) out[i] = sums[x] / count;
+  }
+  return out;
+}
 
 // Running maximum (sign 1) or minimum (sign -1) over 2r+1 pixels, by the van
 // Herk method: the line is cut into window-sized blocks, and any window is the
 // end of one block plus the start of the next.
-function extremeLine(radius, longest, sign) {
-  const size = radius * 2 + 1;
-  const room = Math.ceil((longest + 2 * radius) / size) * size;
-  const padded = new Float32Array(room), ahead = new Float32Array(room), behind = new Float32Array(room);
-  return (from, to, start, length) => {
-    const used = Math.ceil((length + 2 * radius) / size) * size;
-    padded.fill(-Infinity, 0, used);
-    for (let i = 0; i < length; i++) padded[radius + i] = sign * from[start + i];
+function extremeAcross(src, width, height, radius, sign) {
+  const size = radius * 2 + 1, used = Math.ceil((width + 2 * radius) / size) * size;
+  const padded = new Float32Array(used).fill(-Infinity), ahead = new Float32Array(used), behind = new Float32Array(used);
+  const out = new Float32Array(src.length);
+  for (let start = 0; start < src.length; start += width) {
+    for (let i = 0; i < width; i++) padded[radius + i] = sign * src[start + i];
     for (let block = 0; block < used; block += size) {
       let top = -Infinity;
-      for (let i = block; i < block + size; i++) {
-        if (padded[i] > top) top = padded[i];
-        ahead[i] = top;
-      }
+      for (let i = block; i < block + size; i++) ahead[i] = top = Math.max(top, padded[i]);
       top = -Infinity;
-      for (let i = block + size - 1; i >= block; i--) {
-        if (padded[i] > top) top = padded[i];
-        behind[i] = top;
+      for (let i = block + size - 1; i >= block; i--) behind[i] = top = Math.max(top, padded[i]);
+    }
+    for (let i = 0; i < width; i++) out[start + i] = sign * Math.max(behind[i], ahead[i + size - 1]);
+  }
+  return out;
+}
+
+function extremeDown(src, width, height, radius, sign) {
+  const size = radius * 2 + 1, out = new Float32Array(src.length);
+  const behind = new Float32Array(size * width), ahead = new Float32Array(width);
+  for (let block = 0; block < height; block += size) {
+    // For each row of the block, the extreme from there to the block's end. The
+    // block's row k is the picture's row block + k - radius.
+    for (let k = size - 1; k >= 0; k--) {
+      const y = block + k - radius, o = k * width, inside = y >= 0 && y < height, from = y * width;
+      for (let x = 0; x < width; x++) {
+        const v = inside ? sign * src[from + x] : -Infinity;
+        behind[o + x] = k < size - 1 ? Math.max(v, behind[o + width + x]) : v;
       }
     }
-    for (let i = 0; i < length; i++) {
-      const a = behind[i], b = ahead[i + size - 1];
-      to[start + i] = sign * (a > b ? a : b);
+    ahead.fill(-Infinity);
+    for (let k = 0; k < size && block + k < height; k++) {
+      const y = block + k + radius, o = k * width, to = (block + k) * width;
+      if (k && y < height) for (let x = 0, from = y * width; x < width; x++) ahead[x] = Math.max(ahead[x], sign * src[from + x]);
+      for (let x = 0; x < width; x++) out[to + x] = sign * Math.max(behind[o + x], ahead[x]);
     }
-  };
+  }
+  return out;
 }
 
 // Mean over a (2r+1)² window.
 export function fastBlur(src, width, height, radius) {
-  return radius < 1 ? Float32Array.from(src) : separable(src, width, height, meanLine(radius));
+  return radius < 1 ? Float32Array.from(src) : meanDown(meanAcross(src, width, height, radius), width, height, radius);
 }
 
 // Stronger of the means along a (2r+1) px horizontal and vertical run: high on
 // ruled lines, low on specks and grain.
 export function lineSupport(src, width, height, radius) {
-  const across = alongRows(src, width, height, meanLine(radius));
-  const down = transpose(alongRows(transpose(src, width, height), height, width, meanLine(radius)), height, width);
+  const across = meanAcross(src, width, height, radius), down = meanDown(src, width, height, radius);
   for (let i = 0; i < across.length; i++) if (down[i] > across[i]) across[i] = down[i];
   return across;
 }
 
 // Brightest and darkest value in a (2r+1)² window.
 export function fastMax(src, width, height, radius) {
-  return radius < 1 ? Float32Array.from(src) : separable(src, width, height, extremeLine(radius, Math.max(width, height), 1));
+  return radius < 1 ? Float32Array.from(src) : extremeDown(extremeAcross(src, width, height, radius, 1), width, height, radius, 1);
 }
 
 export function fastMin(src, width, height, radius) {
-  return radius < 1 ? Float32Array.from(src) : separable(src, width, height, extremeLine(radius, Math.max(width, height), -1));
+  return radius < 1 ? Float32Array.from(src) : extremeDown(extremeAcross(src, width, height, radius, -1), width, height, radius, -1);
 }
 
 // Grey-level closing: dark strokes thinner than the window disappear, while
