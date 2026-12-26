@@ -1,7 +1,7 @@
 // Scans the pages that haven't been yet, one after another. The rest of the app
 // stays usable meanwhile, so pages may be added, changed or deleted on the way.
 
-const MANY = 4; // with fewer pages, Scan itself is quick enough
+const MANY = 3; // with fewer pages, Scan itself is quick enough
 
 export const unscanned = (pages) => pages.filter((p) => !p.scanned);
 

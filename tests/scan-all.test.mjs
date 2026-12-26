@@ -19,9 +19,9 @@ function fakeStore(pages) {
 const scan = async (page) => ({ src: 'scan of ' + page.src, info: {} });
 
 test('Scan All is offered only for many pages, while some are not scanned', () => {
-  assert.equal(offersScanAll(pagesOf(3)), false);
-  assert.equal(offersScanAll(pagesOf(4)), true);
-  assert.equal(offersScanAll(pagesOf(4).map((p) => ({ ...p, scanned: true }))), false);
+  assert.equal(offersScanAll(pagesOf(2)), false);
+  assert.equal(offersScanAll(pagesOf(3)), true);
+  assert.equal(offersScanAll(pagesOf(3).map((p) => ({ ...p, scanned: true }))), false);
 });
 
 test('scans what is not scanned yet, including pages added on the way', async () => {
