@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { detectDocument } from "../src/lib/document/detect-document.js";
-import { pageSize } from "../src/lib/document/output-size.js";
+import { FINE_DETAIL, pageSize } from "../src/lib/document/output-size.js";
+import { averageDown, shrinkPhoto } from "../src/lib/document/shrink-photo.js";
 import { otsuThreshold } from "../src/lib/document/otsu.js";
 import { orderCorners } from "../src/lib/document/quad-fit.js";
 import { oneClickFix } from "../src/lib/document/one-click-fix.js";
@@ -74,6 +75,27 @@ test("odd proportions are kept and huge pages are capped", () => {
   const size = pageSize([{ x: 0, y: 0 }, { x: 5000, y: 0 }, { x: 5000, y: 5000 }, { x: 0, y: 5000 }], 6000, 6000);
   assert.equal(size.paper, null);
   assert.deepEqual([size.width, size.height], [3508, 3508]);
+});
+
+test("Scan works at 200 ppi however fine the photo is", () => {
+  const corners = [{ x: 0, y: 0 }, { x: 2550, y: 0 }, { x: 2550, y: 3300 }, { x: 0, y: 3300 }];
+  const size = pageSize(corners, 3000, 4000, FINE_DETAIL);
+  assert.deepEqual([size.width, size.height, size.paper], [1700, 2200, "Letter"]);
+  assert.ok(Math.abs(size.shrink - 1.5) < 0.01);
+  assert.equal(pageSize(corners.map(({ x, y }) => ({ x: x / 3, y: y / 3 })), 1000, 1400, FINE_DETAIL).shrink, 1);
+});
+
+test("a photo made smaller keeps its tone, its places, and thin strokes", () => {
+  const w = 300, h = 200, data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0, p = 0; y < h; y++) for (let x = 0; x < w; x++, p += 4) data.set([x === 150 ? 0 : 240, x, y, 255], p);
+  const out = averageDown(data, w, h, 187, 125);
+  let lost = 0;
+  for (let x = 0; x < 187; x++) lost += 240 - out[(60 * 187 + x) * 4];
+  assert.ok(Math.abs(lost - 240 / (w / 187)) < 4, String(lost)); // the one dark column, spread out
+  const { place, ...small } = shrinkPhoto(data, w, h, 1.6), at = place({ x: 100, y: 50 }), p = (Math.round(at.y) * small.width + Math.round(at.x)) * 4;
+  assert.ok(Math.abs(small.data[p + 1] - 100) <= 1.5 && Math.abs(small.data[p + 2] - 50) <= 1.5);
+  assert.ok(place({ x: 0, y: 0 }).x >= 0 && place({ x: w - 1, y: 0 }).x <= small.width - 1 && place({ x: -3, y: 0 }).x < 0);
+  assert.equal(shrinkPhoto(data, w, h, 1.1).data, data);
 });
 
 test("one-click fix straightens the page and makes shaded paper white with dark text", async () => {

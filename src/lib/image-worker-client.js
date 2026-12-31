@@ -16,13 +16,16 @@ class WorkerManager {
     };
   }
 
-  process(type, data, onProgress) {
+  // Aborting `signal` stops a scan at the next chance; its promise then rejects.
+  process(type, data, onProgress, signal) {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(new DOMException('Stopped', 'AbortError'));
       const id = ++this.jobId;
       this.pending.set(id, { resolve, reject, onProgress });
       // The picture itself is handed over, not copied: the caller is done with it.
       const pixels = data.imageData ?? data.sourceData;
       this.worker.postMessage({ type, id, data }, pixels ? [pixels.buffer] : []);
+      signal?.addEventListener('abort', () => this.pending.has(id) && this.worker.postMessage({ type: 'stop', id }), { once: true });
     });
   }
 

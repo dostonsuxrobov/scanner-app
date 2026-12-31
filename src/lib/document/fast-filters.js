@@ -1,6 +1,17 @@
 // Separable single-channel filters on Float32 images whose cost doesn't grow
 // with the radius, for full-resolution work. Edges use the pixels available.
 
+import { withKernels } from "./kernels.js";
+
+// Runs compiled filters on a Float32 image, which starts and ends in the first
+// of two places; null if it can't.
+const compiled = (src, workBytes, run) =>
+  withKernels([src.length * 4, src.length * 4, workBytes], (kernels, [from, to, work], memory) => {
+    new Float32Array(memory, from, src.length).set(src);
+    run(kernels, from, to, work);
+    return new Float32Array(memory, from, src.length).slice();
+  });
+
 // Both directions run row by row through memory, which the cache likes: along
 // the columns, a whole row of windows moves down at once.
 
@@ -79,7 +90,12 @@ function extremeDown(src, width, height, radius, sign) {
 
 // Mean over a (2r+1)² window.
 export function fastBlur(src, width, height, radius) {
-  return radius < 1 ? Float32Array.from(src) : meanDown(meanAcross(src, width, height, radius), width, height, radius);
+  if (radius < 1) return Float32Array.from(src);
+  const fast = compiled(src, width * 8, (k, from, to, work) => {
+    k.meanAcross(from, to, width, height, radius);
+    k.meanDown(to, from, width, height, radius, work);
+  });
+  return fast ?? meanDown(meanAcross(src, width, height, radius), width, height, radius);
 }
 
 // Stronger of the means along a (2r+1) px horizontal and vertical run: high on
@@ -90,19 +106,31 @@ export function lineSupport(src, width, height, radius) {
   return across;
 }
 
+// The windows' brightest (1) or darkest (-1) values, one after the other.
+function extremes(src, width, height, radius, signs) {
+  const size = radius * 2 + 1, work = Math.max(12 * (width + 2 * radius + size), (size + 1) * width) * 4;
+  const fast = compiled(src, work, (k, from, to, room) => {
+    for (const sign of signs) {
+      k.extremeAcross(from, to, width, height, radius, sign, room);
+      k.extremeDown(to, from, width, height, radius, sign, room);
+    }
+  });
+  return fast ?? signs.reduce((image, sign) => extremeDown(extremeAcross(image, width, height, radius, sign), width, height, radius, sign), src);
+}
+
 // Brightest and darkest value in a (2r+1)² window.
 export function fastMax(src, width, height, radius) {
-  return radius < 1 ? Float32Array.from(src) : extremeDown(extremeAcross(src, width, height, radius, 1), width, height, radius, 1);
+  return radius < 1 ? Float32Array.from(src) : extremes(src, width, height, radius, [1]);
 }
 
 export function fastMin(src, width, height, radius) {
-  return radius < 1 ? Float32Array.from(src) : extremeDown(extremeAcross(src, width, height, radius, -1), width, height, radius, -1);
+  return radius < 1 ? Float32Array.from(src) : extremes(src, width, height, radius, [-1]);
 }
 
 // Grey-level closing: dark strokes thinner than the window disappear, while
 // the outlines of larger areas stay exactly where they are.
 export function closing(src, width, height, radius) {
-  return fastMin(fastMax(src, width, height, radius), width, height, radius);
+  return radius < 1 ? Float32Array.from(src) : extremes(src, width, height, radius, [1, -1]);
 }
 
 // Edge-preserving smoothing (self-guided filter): variation well below

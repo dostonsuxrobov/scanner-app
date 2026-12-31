@@ -1,6 +1,7 @@
 // Flattens a page by resampling the photo through a page grid: each output
 // pixel's position on the page is looked up in the (bilinearly upsampled)
 // grid, and the photo is sampled there (bilinear, or bicubic with `cubic`).
+import { inBands, withKernels } from "./kernels.js";
 import { sampleCubicRow } from "./cubic-sample.js";
 import { GRID_COLS, GRID_ROWS, gridPoint } from "./uvdoc-grid.js";
 
@@ -15,6 +16,13 @@ export function gridPosition(points, u, v) {
 }
 
 export function unwarpWithGrid(data, width, height, points, outW, outH, { cubic = false } = {}) {
+  const fast = withKernels([data.length, points.length * 8, outW * outH * 4], (kernels, [photo, grid, to], memory) => {
+    new Uint8Array(memory, photo, data.length).set(data);
+    new Float32Array(memory, grid, points.length * 2).set(points.flatMap((p) => [p.x, p.y]));
+    inBands(outH, (y0, y1) => kernels.unwarp(photo, width, height, grid, GRID_COLS, GRID_ROWS, to, outW, outH, cubic ? 1 : 0, y0, y1));
+    return new Uint8ClampedArray(memory, to, outW * outH * 4).slice();
+  });
+  if (fast) return fast;
   const out = new Uint8ClampedArray(outW * outH * 4);
   const lineX = new Float64Array(GRID_COLS), lineY = new Float64Array(GRID_COLS);
   const xs = new Float64Array(cubic ? outW : 0), ys = new Float64Array(cubic ? outW : 0);

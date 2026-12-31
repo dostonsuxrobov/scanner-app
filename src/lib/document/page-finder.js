@@ -2,11 +2,16 @@
 // answer is used for.
 
 import { fastBlur, fastMin } from "./fast-filters.js";
+import { fillHoles } from "./regions.js";
 
 export const FINDER_SIDE = 320; // it sees every photo squeezed to this square
 const MASK_SIZE = 512; // long side of the mask made from its answer
 const SMALLEST = 0.04; // share of the photo; less than this isn't a page
 const CLEARLY_OUT = 0.25, CLEARLY_IN = 0.55; // how surely page
+const COLORED_PAPER = 0.35; // how much less blue than its brightest color a sheet is
+const STRONG = 0.5; // blue's share of the brightest color: only 3 of 1090 photos have less
+const NOT_RED = 0.6; // green's share
+const SAME_HUE = 0.12, SHADE = 0.45; // difference and darkness of a spot that still is the same paper
 const TRIM = 2; // mask pixels: the page is cut this far inside its edge
 const CELL = 6, PATCH = 24; // pixels of the flattened page
 
@@ -43,6 +48,42 @@ export function foundPage(answer, photoWidth, photoHeight) {
     }
   }
   return area < SMALLEST * mask.length ? null : { mask, sure, width, height, scale };
+}
+
+// Takes in what the network overlooked, given the photo (RGBA): spots that the
+// page surrounds and, on colored paper, those that go on in the paper's color.
+// Colored paper gets a `tint`: its red, green and blue, the brightest being 1.
+export function wholePage(page, data, photoWidth, photoHeight) {
+  const { mask, sure, width, height } = page, n = width * height, stack = [];
+  const take = (i) => ((mask[i] = 1), (sure[i] = 1));
+  fillHoles(mask, width, height).forEach((v, i) => v && !mask[i] && take(i));
+
+  const color = new Uint8Array(3 * n), some = [[], [], []];
+  for (let y = 0, i = 0; y < height; y++) {
+    const line = Math.min(photoHeight - 1, Math.floor(((y + 0.5) * photoHeight) / height)) * photoWidth;
+    for (let x = 0; x < width; x++, i++)
+      for (let c = 0, p = (line + Math.min(photoWidth - 1, Math.floor(((x + 0.5) * photoWidth) / width))) * 4; c < 3; c++) {
+        color[3 * i + c] = data[p + c];
+        if (mask[i] && i % 31 === 0) some[c].push(data[p + c]);
+      }
+  }
+  const paper = some.map((values) => values.sort((a, b) => a - b)[values.length >> 1] ?? 0), most = Math.max(1, ...paper);
+  // White paper in the shade is blue: that is no color of its own.
+  if (paper[2] === most || 1 - paper[2] / most < COLORED_PAPER) return page;
+  // Nobody prints on deep red paper: that is a white sheet in the light of a lamp.
+  if (paper[2] / most < STRONG && paper[1] / most > NOT_RED) page.tint = paper.map((v) => Math.max(0.1, v / most));
+  // The same color, whatever the light: the shares of red, green and blue.
+  const alike = (i) => {
+    const high = Math.max(color[3 * i], color[3 * i + 1], color[3 * i + 2], 1);
+    return high > most * SHADE && [0, 1, 2].every((c) => Math.abs(color[3 * i + c] / high - paper[c] / most) < SAME_HUE);
+  };
+  for (let i = 0; i < n; i++) if (mask[i]) stack.push(i);
+  while (stack.length) {
+    const i = stack.pop(), x = i % width;
+    for (const next of [x ? i - 1 : i, x < width - 1 ? i + 1 : i, i - width, i + width])
+      if (next >= 0 && next < n && !mask[next] && alike(next)) take(next), stack.push(next);
+  }
+  return page;
 }
 
 // How much of each point of a flattened page to keep, on a grid of CELL pixels:

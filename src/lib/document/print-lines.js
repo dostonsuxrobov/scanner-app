@@ -1,6 +1,7 @@
 // Finds the lines on a flattened page that should be straight: rows of print
 // and ruled lines. Works on a small grey picture of the page.
 import { closing } from "./fast-filters.js";
+import { withKernels } from "./kernels.js";
 
 const PAPER = 12; // px: strokes up to twice this wide are ink, not paper
 const INK = 0.12; // share of the paper's light that ink takes away
@@ -132,26 +133,43 @@ function joinRows(lines, size) {
   });
 }
 
+// How far apart ink may be along y in an area once its columns have moved, half.
+const SPREAD = Math.ceil(AREA.h / 2 + (STEEPEST * AREA.w) / 2) + 1;
+
+// How densely the ink at (xs, ys) lies along rows, each column moved by `drop`.
+function densityOf(count, { xs, ys, drop, profile }) {
+  profile.fill(0);
+  for (let k = 0; k < count; k++) profile[ys[k] + drop[xs[k]]]++;
+  let sum = 0;
+  for (let k = 0; k < profile.length; k++) sum += profile[k] * profile[k];
+  return sum;
+}
+
 // The slope of print around a point, as a function.
 function slopes(ink, w, h) {
+  const room = AREA.w * AREA.h, length = 2 * SPREAD + 1;
+  const fast = withKernels([room, room, AREA.w * 4, length * 4], (kernels, [xs, ys, drop, profile], memory) =>
+    findSlopes(ink, w, h, { xs: new Uint8Array(memory, xs, room), ys: new Uint8Array(memory, ys, room), drop: new Int32Array(memory, drop, AREA.w) }, (count) =>
+      kernels.density(xs, ys, count, drop, profile, length)));
+  if (fast) return fast;
+  const places = { xs: new Uint8Array(room), ys: new Uint8Array(room), drop: new Int32Array(AREA.w), profile: new Int32Array(length) };
+  return findSlopes(ink, w, h, places, (count) => densityOf(count, places));
+}
+
+function findSlopes(ink, w, h, { xs, ys, drop }, dense) {
   const across = Math.ceil((2 * w) / AREA.w), down = Math.ceil((2 * h) / AREA.h), found = new Float32Array(across * down);
-  const reach = Math.ceil(AREA.h / 2 + (STEEPEST * AREA.w) / 2) + 1, profile = new Int32Array(2 * reach + 1);
-  const half = AREA.w / 2, room = AREA.w * AREA.h, xs = new Uint8Array(room), ys = new Uint8Array(room), drop = new Int32Array(AREA.w);
+  const half = AREA.w / 2;
   for (let j = 0, n = 0; j < down; j++)
     for (let i = 0; i < across; i++, n++) {
       const cx = Math.round(((i + 0.5) * w) / across), cy = Math.round(((j + 0.5) * h) / down);
       const x0 = Math.max(0, cx - half), x1 = Math.min(w, cx + half), y1 = Math.min(h, cy + AREA.h / 2);
       let count = 0;
       for (let y = Math.max(0, cy - AREA.h / 2); y < y1; y++)
-        for (let x = x0, i = y * w + x0; x < x1; x++, i++) if (ink[i]) (xs[count] = x - cx + half), (ys[count++] = y - cy + reach);
+        for (let x = x0, i = y * w + x0; x < x1; x++, i++) if (ink[i]) (xs[count] = x - cx + half), (ys[count++] = y - cy + SPREAD);
       if (count < 150) continue;
       const density = (slope) => {
         for (let x = 0; x < AREA.w; x++) drop[x] = Math.round(slope * (half - x));
-        profile.fill(0);
-        for (let k = 0; k < count; k++) profile[ys[k] + drop[xs[k]]]++;
-        let sum = 0;
-        for (let k = 0; k < profile.length; k++) sum += profile[k] * profile[k];
-        return sum;
+        return dense(count);
       };
       let best = density(0) * CLEARLY;
       for (let slope = FINE; slope <= STEEPEST + 1e-9; slope += FINE)

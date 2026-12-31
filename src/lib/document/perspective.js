@@ -1,6 +1,7 @@
 // Perspective (homography) warp of a quadrilateral onto a rectangle, with
 // bilinear sampling (or bicubic with `cubic`). Shared by the manual
 // perspective crop and by Scan.
+import { inBands, withKernels } from "./kernels.js";
 import { sampleCubicRow } from "./cubic-sample.js";
 
 function solveLinearSystem(A, b) {
@@ -43,6 +44,13 @@ export function applyPerspectiveTransform(sourceData, sw, sh, srcPts, ow, oh, { 
   const dstPts = [{ x: 0, y: 0 }, { x: ow, y: 0 }, { x: ow, y: oh }, { x: 0, y: oh }];
   const H = computePerspectiveTransform(dstPts, srcPts);
   if (!H) return null;
+  const fast = cubic && withKernels([sourceData.length, 64, ow * oh * 4], (kernels, [photo, matrix, to], memory) => {
+    new Uint8Array(memory, photo, sourceData.length).set(sourceData);
+    new Float64Array(memory, matrix, 8).set(H);
+    inBands(oh, (y0, y1) => kernels.perspective(photo, sw, sh, matrix, to, ow, y0, y1));
+    return new Uint8ClampedArray(memory, to, ow * oh * 4).slice();
+  });
+  if (fast) return fast;
   const dest = new Uint8ClampedArray(ow * oh * 4);
   const xs = new Float64Array(cubic ? ow : 0), ys = new Float64Array(cubic ? ow : 0);
   for (let y = 0; y < oh; y++) {

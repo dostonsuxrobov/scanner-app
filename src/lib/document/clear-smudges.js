@@ -3,6 +3,7 @@
 // Print is never that wide, and wide things that are printed (black bars,
 // logos, highlights) differ from the paper around them in the photo too.
 import { closing } from "./fast-filters.js";
+import { cellMeans } from "./shrink-photo.js";
 
 const CELL = 4; // pixels; smudges are judged on a smaller picture
 const STROKE = 3; // cells: dark lines up to twice this wide are print
@@ -15,27 +16,12 @@ const BLACK = 0.3, SHADED = 0.4; // paper this dark next to the page's may be a 
 
 const ramp = (v, from, to) => Math.min(1, Math.max(0, (v - from) / (to - from)));
 
-// The three colors of an RGBA picture as planes of cell means.
-function shrink(data, width, height, w, h) {
-  const planes = [0, 1, 2].map(() => new Float32Array(w * h)), count = new Float32Array(w * h), [reds, greens, blues] = planes;
-  for (let y = 0, p = 0; y < height; y++)
-    for (let i = Math.floor(y / CELL) * w, x = 0; x < width; i++) {
-      const end = Math.min(width, x + CELL);
-      let red = 0, green = 0, blue = 0;
-      count[i] += end - x;
-      for (; x < end; x++, p += 4) (red += data[p]), (green += data[p + 1]), (blue += data[p + 2]);
-      (reds[i] += red), (greens[i] += green), (blues[i] += blue);
-    }
-  for (const plane of planes) for (let i = 0; i < plane.length; i++) plane[i] /= count[i];
-  return planes;
-}
-
 // Cleans the network's answer (RGBA, in place), given the photo it was made from.
 export function clearSmudges(data, photo, width, height) {
   const w = Math.ceil(width / CELL), h = Math.ceil(height / CELL);
-  const wide = shrink(data, width, height, w, h).map((plane) => closing(plane, w, h, STROKE));
+  const wide = cellMeans(data, width, height, CELL).map((plane) => closing(plane, w, h, STROKE));
   if (!wide.some((plane) => plane.some((v) => v < SMUDGE))) return data;
-  const seen = shrink(photo, width, height, w, h).map((plane) => closing(plane, w, h, STROKE));
+  const seen = cellMeans(photo, width, height, CELL).map((plane) => closing(plane, w, h, STROKE));
   const paper = seen.map((plane) => closing(plane, w, h, BAR));
   const light = (i) => Math.max(1, paper[0][i], paper[1][i], paper[2][i]);
   const usual = Float32Array.from(paper[0], (_, i) => light(i)).sort()[Math.floor(w * h * 0.5)];

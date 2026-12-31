@@ -1,11 +1,15 @@
 // The Scan button's work on one page: find its edges, straighten it, clean it up.
 import { getWorker } from './image-worker-client';
+import { createScanner } from './scan-ahead';
 
 const model = (name) => new URL(`models/${name}`, document.baseURI).href;
 export const MODELS = {
-  modelUrl: model('uvdoc-v1.onnx'),
+  modelUrl: model('uvdoc-v2.onnx'),
   finderUrl: model('page-finder-v1.onnx'),
-  restoreUrl: model('magic-pro-v3.onnx'),
+  restorer: {
+    page: { cleanerUrl: model('cleaner-v1.bin'), modelUrl: model('cleaner-v1.onnx') },
+    look: { cleanerUrl: model('second-look-v1.bin'), modelUrl: model('second-look-v1.onnx') },
+  },
 };
 
 const DOWNLOADS = { download: 'page-flattening AI', 'restore-download': 'page-cleaning AI' };
@@ -28,23 +32,42 @@ async function pixelsOf({ src, width, height }) {
   return data;
 }
 
-// Resolves { src, width, height, info }; onMessage is told how far it is.
-export async function scanPage(page, onMessage, message = 'Scanning the page...') {
-  onMessage(message);
+// Written in the background: the screen must not freeze, least of all when the
+// page is scanned ahead.
+async function pngOf(canvas) {
+  const blob = await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('the scan could not be saved'))), 'image/png'));
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function run(page, onProgress, signal) {
   const { data, width, height, info } = await getWorker().process(
     'oneClickFix',
     { imageData: await pixelsOf(page), width: page.width, height: page.height, style: 'magic', ...MODELS },
-    ({ stage, fraction }) => {
-      const percent = fraction == null ? '' : ` ${Math.round(fraction * 100)}%`;
-      const downloading = fraction !== 1 && DOWNLOADS[stage];
-      onMessage(downloading ? `Downloading the ${downloading} (first time only)...${percent}` : DOWNLOADS[stage] ? message : message + percent);
-    },
+    onProgress,
+    signal,
   );
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data), width, height), 0, 0);
-  const src = canvas.toDataURL('image/png');
+  const src = await pngOf(canvas);
   canvas.width = 0;
   return { src, width, height, info };
+}
+
+export const scanner = createScanner(run);
+
+// Resolves { src, width, height, info }; onMessage is told how far it is.
+export function scanPage(page, onMessage, message = 'Scanning the page...') {
+  onMessage(message);
+  return scanner.scan(page, ({ stage, fraction }) => {
+    const percent = fraction == null ? '' : ` ${Math.round(fraction * 100)}%`;
+    const downloading = fraction !== 1 && DOWNLOADS[stage];
+    onMessage(downloading ? `Downloading the ${downloading} (first time only)...${percent}` : DOWNLOADS[stage] ? message : message + percent);
+  });
 }

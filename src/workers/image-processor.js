@@ -6,7 +6,7 @@ import { oneClickFix } from '../lib/document/one-click-fix.js';
 import { haveModels } from '../lib/document/model-cache.js';
 import { loadUvdoc, uvdocPredictor } from '../lib/document/uvdoc-model.js';
 import { loadFinder, pageFinder } from '../lib/document/page-finder-model.js';
-import { loadRestorer, pageRestorer } from '../lib/document/restore-model.js';
+import { loadRestorer, pageRestorer, restorerFiles } from '../lib/document/restore-model.js';
 
 // ---- B&W STEP ----
 // One incremental pass: desaturate to grayscale, then stretch
@@ -34,10 +34,20 @@ function scanStep(data, w, h) {
 // MESSAGE HANDLER
 // ============================================================
 
+const stopped = new Set(); // scans that are no longer wanted
+
+// Lets waiting messages in, such as the one that stops this scan.
+async function breathe(id) {
+  await new Promise((resolve) => setTimeout(resolve));
+  if (stopped.has(id)) throw new DOMException('Stopped', 'AbortError');
+}
+
 self.onmessage = async function (e) {
   const { type, id, data } = e.data;
   try {
-    if (type === 'scan') {
+    if (type === 'stop') {
+      stopped.add(id);
+    } else if (type === 'scan') {
       const result = scanStep(data.imageData, data.width, data.height);
       self.postMessage({ id, success: true, result, width: data.width, height: data.height }, [result.buffer]);
     } else if (type === 'transform') {
@@ -51,12 +61,13 @@ self.onmessage = async function (e) {
         self.postMessage({ id, success: false, error: 'Transform failed — invalid polygon' });
       }
     } else if (type === 'oneClickFix') {
-      const { imageData, width, height, modelUrl, finderUrl, restoreUrl, style } = data;
+      const { imageData, width, height, modelUrl, finderUrl, restorer, style } = data;
       const report = (stage) => (fraction) => self.postMessage({ id, progress: { stage, fraction } });
       const onProgress = report('download');
-      const predictGrid = modelUrl ? uvdocPredictor(imageData, width, height, { modelUrl, onProgress }) : null;
-      const findPage = finderUrl ? pageFinder(imageData, width, height, { modelUrl: finderUrl, onProgress }) : null;
-      const restore = restoreUrl ? pageRestorer({ modelUrl: restoreUrl, onDownload: report('restore-download'), onProgress: report('restore') }) : null;
+      const stoppable = (step) => async (...args) => (await breathe(id), step(...args));
+      const predictGrid = modelUrl ? stoppable(uvdocPredictor(imageData, width, height, { modelUrl, onProgress })) : null;
+      const findPage = finderUrl ? stoppable(pageFinder(imageData, width, height, { modelUrl: finderUrl, onProgress })) : null;
+      const restore = restorer ? pageRestorer({ networks: restorer, onDownload: report('restore-download'), onProgress: (fraction) => (report('restore')(fraction), breathe(id)) }) : null;
       const fixed = await oneClickFix(imageData, width, height, { predictGrid, findPage, restore, style });
       self.postMessage({
         id, success: true, result: fixed.data, width: fixed.width, height: fixed.height,
@@ -65,12 +76,14 @@ self.onmessage = async function (e) {
     } else if (type === 'warmUp') {
       // Gets the networks ready before they are asked for, but doesn't download
       // them: that waits until the user wants them.
-      const { modelUrl, finderUrl, restoreUrl } = data;
-      const ready = await haveModels([modelUrl, finderUrl, restoreUrl]);
-      if (ready) await Promise.all([loadUvdoc(modelUrl), loadFinder(finderUrl), loadRestorer(restoreUrl)]);
+      const { modelUrl, finderUrl, restorer } = data;
+      const ready = await haveModels([modelUrl, finderUrl, ...restorerFiles(restorer)]);
+      if (ready) await Promise.all([loadUvdoc(modelUrl), loadFinder(finderUrl), loadRestorer(restorer)]);
       self.postMessage({ id, success: true, info: { ready } });
     }
   } catch (err) {
     self.postMessage({ id, success: false, error: err.message });
+  } finally {
+    if (type === 'oneClickFix') stopped.delete(id);
   }
 };

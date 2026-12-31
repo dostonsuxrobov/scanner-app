@@ -2,7 +2,7 @@ import { useRef, useEffect, useCallback, useState } from "react";
 import { useScannerStore } from "./store/scanner-store";
 import { showToast, isValidPolygon } from "./lib/utils";
 import { getWorker, terminateWorker } from "./lib/image-worker-client";
-import { MODELS, scanPage } from "./lib/scan-page";
+import { MODELS, scanPage, scanner } from "./lib/scan-page";
 import { scanAll } from "./lib/scan-all";
 import { processFiles } from "./lib/file-processor";
 import { exportSinglePage, exportAllAsPdf, shareAsPdf } from "./lib/export-pdf";
@@ -40,8 +40,25 @@ export default function App() {
   // Once there is a page, have the scanner ready by the time it is clicked.
   const hasPages = pages.length > 0;
   useEffect(() => {
-    if (hasPages) getWorker().process("warmUp", MODELS).catch(() => {}); // it is tried again when used
+    if (!hasPages) return;
+    getWorker()
+      .process("warmUp", MODELS)
+      .then(({ info }) => {
+        scanner.ready ||= info.ready;
+        setWarm(info.ready);
+      })
+      .catch(() => {}); // it is tried again when used
   }, [hasPages]);
+
+  // Then scan the page on the screen ahead, unless it is being worked on.
+  const [warm, setWarm] = useState(false);
+  const waiting = store((s) => s.activeTool === "enhance" && !s.isProcessing && !s.batch && !s.activePage()?.scanned);
+  useEffect(() => {
+    if (advanced) return scanner.stop();
+    if (!waiting || !activePage) return;
+    const t = setTimeout(() => scanner.ahead(activePage), 700);
+    return () => clearTimeout(t);
+  }, [warm, waiting, advanced, activePage?.src]);
 
   // Save to DB when pages change
   useEffect(() => {

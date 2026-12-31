@@ -5,7 +5,7 @@ import { magicPro } from "../src/lib/document/magic-pro.js";
 import { clearBackground } from "../src/lib/document/clear-background.js";
 import { pageMask } from "../src/lib/document/page-mask.js";
 import { clearSmudges } from "../src/lib/document/clear-smudges.js";
-import { FINDER_SIDE, extendPaper, finderInput, foundPage, whitenAround } from "../src/lib/document/page-finder.js";
+import { FINDER_SIDE, extendPaper, finderInput, foundPage, whitenAround, wholePage } from "../src/lib/document/page-finder.js";
 import { extendGrid } from "../src/lib/document/extend-grid.js";
 import { GRID_COLS, GRID_ROWS, gridCorners } from "../src/lib/document/uvdoc-grid.js";
 import { oneClickFix } from "../src/lib/document/one-click-fix.js";
@@ -348,4 +348,23 @@ test("red print that was drawn black gets its color back, black print doesn't", 
   assert.ok(r > 120 && g < 60 && b < 90, `red print is ${[r, g, b].map(Math.round)}`);
   const plain = mean(drawn, 100, 500, 800, 900, (x, y) => bars(x, y));
   assert.ok(Math.max(...plain) < 20, `black print is ${plain.map(Math.round)}`);
+});
+
+test("the page takes in its holes and, on colored paper, the spots that were overlooked", () => {
+  const w = 120, h = 160, photo = (paper) => {
+    const data = new Uint8ClampedArray(w * h * 4).fill(255);
+    for (let y = 0, p = 0; y < h; y++) for (let x = 0; x < w; x++, p += 4) data.set(x > 10 && x < 110 && y > 10 ? paper : [70, 70, 75], p);
+    return data;
+  };
+  const found = () => {
+    const mask = new Uint8Array(w * h);
+    for (let y = 11; y < h; y++) for (let x = 11; x < 110; x++) mask[y * w + x] = (y < 40 && x < 50) || (Math.abs(y - 90) < 5 && Math.abs(x - 60) < 5) ? 0 : 1;
+    return { mask, sure: Float32Array.from(mask), width: w, height: h, scale: 1 };
+  };
+  const at = (page, x, y) => page.mask[y * w + x], orange = wholePage(found(), photo([230, 150, 60]), w, h), white = wholePage(found(), photo([150, 170, 230]), w, h);
+  assert.deepEqual([at(orange, 60, 90), at(orange, 20, 20), at(orange, 5, 80)], [1, 1, 0]);
+  assert.deepEqual([at(white, 60, 90), at(white, 20, 20), at(white, 5, 80)], [1, 0, 0]);
+  assert.equal(white.tint, undefined);
+  assert.deepEqual(wholePage(found(), photo([230, 150, 80]), w, h).tint.map((v) => Math.round(v * 100)), [100, 65, 35]);
+  assert.equal(wholePage(found(), photo([180, 95, 70]), w, h).tint, undefined, "a white sheet in red light");
 });

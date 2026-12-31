@@ -2,7 +2,7 @@
 // page from what is around it: desk, cab, hands, other sheets.
 import { fetchModel } from "./model-cache.js";
 import { loadRuntime } from "./onnx-runtime.js";
-import { FINDER_SIDE, finderInput, foundPage } from "./page-finder.js";
+import { FINDER_SIDE, finderInput, foundPage, wholePage } from "./page-finder.js";
 
 let session = null;
 
@@ -21,6 +21,7 @@ export function pageFinder(data, width, height, { modelUrl, onProgress }) {
   return async () => {
     const { ort, s } = await loadFinder(modelUrl, onProgress);
     const { page } = await s.run({ photo: new ort.Tensor("float32", finderInput(data, width, height), [1, 3, FINDER_SIDE, FINDER_SIDE]) });
-    return foundPage(page.data, width, height);
+    const found = foundPage(page.data, width, height);
+    return found && wholePage(found, data, width, height);
   };
 }

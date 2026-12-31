@@ -16,12 +16,12 @@
 import { detectDocument } from "./detect-document.js";
 import { FINE_DETAIL, STANDARD_DETAIL, pageSize, sizeFromAspect } from "./output-size.js";
 import { applyPerspectiveTransform, computePerspectiveTransform } from "./perspective.js";
+import { averageDown, shrinkPhoto } from "./shrink-photo.js";
 import { cleanDocument } from "./clean-document.js";
 import { magicPro } from "./magic-pro.js";
-import { restoreInkColor } from "./ink-color.js";
 import { clearBackground } from "./clear-background.js";
 import { extendPaper, whitenAround } from "./page-finder.js";
-import { clearSmudges } from "./clear-smudges.js";
+import { clearEdges } from "./clear-edges.js";
 import { clearBorder } from "./clear-border.js";
 import { curvature, surfaceLengths } from "./grid-analysis.js";
 import { gridPosition, unwarpWithGrid } from "./grid-unwarp.js";
@@ -59,6 +59,8 @@ const LEANING = 0.014;
 // another sheet can outshine it, so that find only counts when it matches the
 // network's this well. Best value on 200 photos: 2 wrong crops instead of 14.
 const PAPER_AGREES = 0.55;
+// So well that no other look at the photo is needed.
+const ONE_LOOK = 0.8;
 
 // Map pixels at the paper's edge that may be shadow or desk.
 const RIM = 3;
@@ -79,15 +81,19 @@ function straighten(data, width, height, corners, page, { detail, sampling }) {
   };
   const plane = H && planeGrid(toPhoto), points = H && levelGrid(data, width, height, plane, page);
   if (points !== plane) return { ...resample(data, width, height, points, size, sampling), method: "perspective" };
-  const warped = applyPerspectiveTransform(data, width, height, corners, size.width, size.height, sampling);
+  const photo = shrinkPhoto(data, width, height, size.shrink);
+  const warped = applyPerspectiveTransform(photo.data, photo.width, photo.height, corners.map(photo.place), size.width, size.height, sampling);
   return warped && { data: warped, width: size.width, height: size.height, paper: size.paper, method: "perspective", toPhoto };
 }
 
-const resample = (data, width, height, points, size, sampling) => ({
-  data: unwarpWithGrid(data, width, height, points, size.width, size.height, sampling),
-  width: size.width, height: size.height, paper: size.paper,
-  toPhoto: (u, v) => gridPosition(points, u, v),
-});
+function resample(data, width, height, points, size, sampling) {
+  const photo = shrinkPhoto(data, width, height, size.shrink);
+  return {
+    data: unwarpWithGrid(photo.data, photo.width, photo.height, points.map(photo.place), size.width, size.height, sampling),
+    width: size.width, height: size.height, paper: size.paper,
+    toPhoto: (u, v) => gridPosition(points, u, v),
+  };
+}
 
 function flatten(data, width, height, rough, page, { detail, sampling }) {
   const { width: w, height: h } = surfaceLengths(rough);
@@ -96,13 +102,13 @@ function flatten(data, width, height, rough, page, { detail, sampling }) {
   return { ...resample(data, width, height, points, size, sampling), method: "curved" };
 }
 
-// The whole picture is the page: only enlarged if it is small.
-function enlarge(data, width, height, { detail, sampling }) {
+// The whole picture is the page: only brought to size.
+function resize(data, width, height, { detail, sampling }) {
   const corners = [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: width, y: height }, { x: 0, y: height }];
   const long = Math.max(width, height);
-  const scale = Math.max(1, Math.min(detail.minLong / long, detail.maxUpscale));
+  const scale = Math.min((detail.maxLong ?? long) / long, Math.max(1, Math.min(detail.minLong / long, detail.maxUpscale)));
   const w = Math.round(width * scale), h = Math.round(height * scale);
-  const out = scale > 1 ? applyPerspectiveTransform(data, width, height, corners, w, h, sampling) : new Uint8ClampedArray(data);
+  const out = scale > 1 ? applyPerspectiveTransform(data, width, height, corners, w, h, sampling) : scale < 1 ? averageDown(data, width, height, w, h) : new Uint8ClampedArray(data);
   return { data: out, width: w, height: h, paper: null, method: "whole" };
 }
 
@@ -141,6 +147,10 @@ function blankOutside({ data, width, height, toPhoto }, photoWidth, photoHeight)
 // from `findPage` is trusted more: it still counts as found if it is most of what
 // the network outlined, such as a sheet held in the air with a corner folded over.
 async function locateByMask(predictGrid, width, height, page) {
+  if (page.sure) { // a page this well known needs a single look, close up
+    const close = await predictGrid(regionAround(maskBounds(page), width, height, REGION_MARGIN));
+    if (close && outlineMatch(page, gridOutline(close)) >= ONE_LOOK) return { points: extendGrid(close, page), paperFound: true };
+  }
   const whole = await predictGrid({ x: 0, y: 0, w: width, h: height });
   const agrees = (points) => outlineMatch(page, gridOutline(points)) >= PAPER_AGREES;
   if (whole && !page.sure && !agrees(whole)) {
@@ -159,20 +169,32 @@ async function locateByMask(predictGrid, width, height, page) {
   return { points: best && extendGrid(best, page), paperFound: true };
 }
 
+// Takes the color out of colored paper, so that it can be cleaned like white
+// paper, and puts it back: times is 1 / tint, then tint.
+function recolor(pixels, times) {
+  for (let p = 0; p < pixels.length; p += 4) for (let c = 0; c < 3; c++) pixels[p + c] *= times[c];
+}
+
 export async function oneClickFix(data, width, height, { predictGrid = null, findPage = null, restore = null, style = "clean" } = {}) {
   const look = STYLES[style];
   let restoreError = null;
   const clean = async (out) => {
+    const tint = page?.tint;
+    if (tint) recolor(out.data, tint.map((v) => 1 / v));
+    await cleanWhite(out);
+    if (tint) recolor(out.data, tint);
+  };
+  const cleanWhite = async (out) => {
     const { data: pixels, width: w, height: h } = out;
     const before = restore && pixels.slice();
     try {
       if (restore) {
         await restore(pixels, w, h);
-        clearSmudges(pixels, before, w, h);
-        restoreInkColor(pixels, before, w, h);
+        clearEdges(pixels, before, w, h);
         return;
       }
     } catch (error) {
+      if (error.name === "AbortError") throw error; // not wanted any more
       restoreError = error.message || String(error);
       pixels.set(before);
     }
@@ -183,6 +205,7 @@ export async function oneClickFix(data, width, height, { predictGrid = null, fin
     try {
       page = await findPage?.();
     } catch (error) {
+      if (error.name === "AbortError") throw error;
       console.warn("The page finder isn't available:", error);
     }
     page ??= pageMask(data, width, height);
@@ -191,7 +214,7 @@ export async function oneClickFix(data, width, height, { predictGrid = null, fin
   const allPage = page && outlineMatch(page, frame) >= ALL_PAGE;
   const levelled = allPage ? levelledPhoto(data, width, height) : null;
   if (allPage && !levelled) {
-    const out = enlarge(data, width, height, look);
+    const out = resize(data, width, height, look);
     await clean(out);
     return { ...out, aiError: null, restoreError };
   }
@@ -207,6 +230,7 @@ export async function oneClickFix(data, width, height, { predictGrid = null, fin
         if (!found.paperFound) page = null; // nor can it tell what is background
       } else points = await locatePage(predictGrid, width, height);
     } catch (error) {
+      if (error.name === "AbortError") throw error;
       aiError = error.message || String(error);
     }
   }

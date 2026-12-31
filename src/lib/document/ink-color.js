@@ -3,6 +3,7 @@
 // light and any haze over the page taken out. Bluish print is left as the
 // network drew it, because black print in the shade looks just like it.
 import { flattenLight, inkCast } from "./magic-pro.js";
+import { withKernels } from "./kernels.js";
 import { dilate, labelRegions } from "./regions.js";
 
 const STROKE = 0.0052; // share of the page's long side
@@ -18,8 +19,16 @@ const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 // Half-size copies of both pictures. Of every four pixels they keep the one
 // drawn darkest, so that thin strokes keep their full color.
 function halve(result, photo, width, height) {
-  const w = Math.ceil(width / 2), h = Math.ceil(height / 2);
-  const drawn = new Uint8ClampedArray(w * h * 4), seen = new Uint8ClampedArray(w * h * 4);
+  const w = Math.ceil(width / 2), h = Math.ceil(height / 2), size = w * h * 4;
+  const fast = withKernels([result.length, photo.length, size, size], (kernels, [after, before, drawn, seen], memory) => {
+    new Uint8Array(memory, after, result.length).set(result);
+    new Uint8Array(memory, before, photo.length).set(photo);
+    kernels.halve(after, before, width, height, drawn, seen, w, h);
+    const copy = (at) => new Uint8ClampedArray(memory, at, size).slice();
+    return { drawn: copy(drawn), seen: copy(seen), w, h };
+  });
+  if (fast) return fast;
+  const drawn = new Uint8ClampedArray(size), seen = new Uint8ClampedArray(size);
   for (let y = 0, o = 0; y < h; y++)
     for (let x = 0; x < w; x++, o += 4) {
       const first = (2 * y * width + 2 * x) * 4, right = 2 * x + 1 < width ? 4 : 0, below = 2 * y + 1 < height ? width * 4 : 0;
@@ -69,12 +78,13 @@ export function restoreInkColor(result, photo, width, height) {
     return share ? color.map((v) => share * LIGHTEST * clamp01((v - floor) / (r - floor))) : null;
   });
   if (!colors.some(Boolean)) return result;
-  for (let i = 0, p = 0; i < width * height; i++, p += 4) {
-    const x = i % width, a = labels[((i - x) / width >> 1) * w + (x >> 1)], color = a ? colors[a] : null;
-    if (!color) continue;
-    if (result[p] - Math.max(result[p + 1], result[p + 2]) > DRAWN * 255) continue;
-    const high = Math.max(result[p], result[p + 1], result[p + 2]);
-    for (let c = 0; c < 3; c++) result[p + c] += (255 - high) * color[c];
-  }
+  for (let y = 0, p = 0; y < height; y++)
+    for (let x = 0, row = (y >> 1) * w; x < width; x++, p += 4) {
+      const a = labels[row + (x >> 1)], color = a ? colors[a] : null;
+      if (!color) continue;
+      if (result[p] - Math.max(result[p + 1], result[p + 2]) > DRAWN * 255) continue;
+      const high = Math.max(result[p], result[p + 1], result[p + 2]);
+      for (let c = 0; c < 3; c++) result[p + c] += (255 - high) * color[c];
+    }
   return result;
 }
