@@ -7,6 +7,7 @@ import { GRID_COLS, GRID_ROWS, gridPoint } from "./uvdoc-grid.js";
 const STEP = 0.005; // shares of the page's width or height
 const FARTHEST = 0.12;
 const STILL_PAPER = 0.6; // share of a line beside the grid that must be paper
+const ALL_OUT = 0.9; // share of a line that must lie outside the photo
 const LEAN = 6; // grid cells from the edge that set the direction to go on in
 
 // A line of points `share` of the page beyond one side of the grid.
@@ -63,8 +64,22 @@ function respace(lines, before, after) {
 const transpose = (lines) => lines[0].map((_, i) => lines.map((line) => line[i]));
 
 export function extendGrid(points, page) {
+  return widen(points, (side) => marginBeyond(page, side));
+}
+
+// Widens the grid of a photo that is all page until it holds the whole photo.
+export function coverPhoto(points, width, height) {
+  const outside = (p) => p.x <= 1 || p.y <= 1 || p.x >= width - 2 || p.y >= height - 2;
+  return widen(points, (side) => {
+    let share = 0;
+    while (share < 0.2 && lineBeyond(...side, share).filter(outside).length < side[1] * ALL_OUT) share += STEP;
+    return share;
+  });
+}
+
+function widen(points, marginOf) {
   const { top, bottom, left, right } = sides(points);
-  const margins = [top, bottom, left, right].map((side) => marginBeyond(page, side));
+  const margins = [top, bottom, left, right].map(marginOf);
   if (!margins.some(Boolean)) return points;
   const rows = Array.from({ length: GRID_ROWS }, (_, r) => points.slice(r * GRID_COLS, (r + 1) * GRID_COLS));
   return transpose(respace(transpose(respace(rows, margins[0], margins[1])), margins[2], margins[3])).flat();

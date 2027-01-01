@@ -13,6 +13,9 @@
 // `restore(data, width, height)` (optional, async) cleans the flattened page in
 // place with the cleaning network. Without it, or if it fails, the page is
 // cleaned by rules instead.
+//
+// `findTurn(data, width, height)` (optional, async) tells how many quarter turns
+// to the right the finished page needs to be upright.
 import { detectDocument } from "./detect-document.js";
 import { FINE_DETAIL, STANDARD_DETAIL, pageSize, sizeFromAspect } from "./output-size.js";
 import { applyPerspectiveTransform, computePerspectiveTransform } from "./perspective.js";
@@ -23,10 +26,11 @@ import { clearBackground } from "./clear-background.js";
 import { extendPaper, whitenAround } from "./page-finder.js";
 import { clearEdges } from "./clear-edges.js";
 import { clearBorder } from "./clear-border.js";
+import { turnRight } from "./turn-upright.js";
 import { curvature, surfaceLengths } from "./grid-analysis.js";
 import { gridPosition, unwarpWithGrid } from "./grid-unwarp.js";
 import { maskBounds, maskIndex, outlineMatch, pageMask, pageShare } from "./page-mask.js";
-import { extendGrid } from "./extend-grid.js";
+import { coverPhoto, extendGrid } from "./extend-grid.js";
 import { levelGrid } from "./level-grid.js";
 import { fastMin } from "./fast-filters.js";
 import { GRID_COLS, GRID_ROWS, gridCorners, gridOutline, planeGrid } from "./uvdoc-grid.js";
@@ -45,12 +49,15 @@ const SAME_PAGE = 0.1;
 // when both agree this closely.
 const CORNERS_AGREE = 0.04;
 // Grid deviation from a flat plane (share of the page's size) above which
-// the page counts as curved.
-const CURVED = 0.006;
+// the page counts as curved. Hardly any sheet in a photo is flatter than this.
+const CURVED = 0.0005;
 // A picture that is this much page is a scan, a page that was cropped by hand,
 // or a photo taken from very close.
 const ALL_PAGE = 0.985;
-// It is a photo if half of its rows of print run at least this far up or down
+// It is a scan already if this much of it is white: of 450 scans all but a few
+// have 0.78 or more, of 1350 photos none has more than 0.1.
+const SCANNED = 0.3, WHITE = 245;
+// Without the network, it is a photo if half of its rows of print run at least this far up or down
 // (share of the width). Among 400 pictures, the photos that lean had 0.0156 or
 // more, 188 finished scans 0.0122 or less.
 const LEANING = 0.014;
@@ -98,7 +105,7 @@ function resample(data, width, height, points, size, sampling) {
 function flatten(data, width, height, rough, page, { detail, sampling }) {
   const { width: w, height: h } = surfaceLengths(rough);
   const size = sizeFromAspect(w / h, Math.max(w, h), detail);
-  const points = levelGrid(data, width, height, rough, page);
+  const points = levelGrid(data, width, height, rough, page, { gentle: true });
   return { ...resample(data, width, height, points, size, sampling), method: "curved" };
 }
 
@@ -112,8 +119,14 @@ function resize(data, width, height, { detail, sampling }) {
   return { data: out, width: w, height: h, paper: null, method: "whole" };
 }
 
+function isScan(data) {
+  let white = 0;
+  for (let p = 0; p < data.length; p += 16) if (Math.min(data[p], data[p + 1], data[p + 2]) >= WHITE) white++;
+  return white > SCANNED * (data.length / 16);
+}
+
 // The levelled grid of a picture that is all page, if its print is too crooked
-// for a scan; null otherwise.
+// for a scan; null otherwise. For when the network isn't there.
 function levelledPhoto(data, width, height) {
   const points = levelGrid(data, width, height, planeGrid((u, v) => ({ x: u * (width - 1), y: v * (height - 1) })));
   const falls = Array.from({ length: GRID_ROWS }, (_, r) => {
@@ -138,6 +151,19 @@ function blankOutside({ data, width, height, toPhoto }, photoWidth, photoHeight)
     for (let x = 0; x < width; x++, p += 4) {
       const at = toPhoto((x + 0.5) / width, (y + 0.5) / height);
       if (at.x < -1 || at.y < -1 || at.x > photoWidth || at.y > photoHeight) data.fill(255, p, p + 4);
+    }
+}
+
+// Where the page is cut off by the photo's edge, lets the outermost pixels go
+// on: a smooth shade there would look like print to the cleaning network.
+function goOnBeyond({ data, width, height, toPhoto }, photo, photoWidth, photoHeight) {
+  for (let y = 0, p = 0; y < height; y++)
+    for (let x = 0; x < width; x++, p += 4) {
+      if (data[p] < 255 || data[p + 1] < 255 || data[p + 2] < 255) continue; // what lies outside came out white
+      const at = toPhoto((x + 0.5) / width, (y + 0.5) / height);
+      const px = Math.min(photoWidth - 1, Math.max(0, Math.round(at.x))), py = Math.min(photoHeight - 1, Math.max(0, Math.round(at.y)));
+      const from = (py * photoWidth + px) * 4;
+      for (let c = 0; c < 3; c++) data[p + c] = photo[from + c];
     }
 }
 
@@ -175,7 +201,18 @@ function recolor(pixels, times) {
   for (let p = 0; p < pixels.length; p += 4) for (let c = 0; c < 3; c++) pixels[p + c] *= times[c];
 }
 
-export async function oneClickFix(data, width, height, { predictGrid = null, findPage = null, restore = null, style = "clean" } = {}) {
+export async function oneClickFix(data, width, height, options = {}) {
+  const page = await straightAndClean(data, width, height, options);
+  try {
+    return turnRight(page, (await options.findTurn?.(page.data, page.width, page.height)) ?? 0);
+  } catch (error) {
+    if (error.name === "AbortError") throw error;
+    console.warn("Nothing tells which way up the page is:", error);
+    return page;
+  }
+}
+
+async function straightAndClean(data, width, height, { predictGrid = null, findPage = null, restore = null, style = "clean" }) {
   const look = STYLES[style];
   let restoreError = null;
   const clean = async (out) => {
@@ -212,17 +249,29 @@ export async function oneClickFix(data, width, height, { predictGrid = null, fin
   }
   const frame = [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: width, y: height }, { x: 0, y: height }];
   const allPage = page && outlineMatch(page, frame) >= ALL_PAGE;
-  const levelled = allPage ? levelledPhoto(data, width, height) : null;
-  if (allPage && !levelled) {
+  let close = null; // the grid of a photo taken from very close
+  let aiError = null;
+  if (allPage && !isScan(data)) {
+    try {
+      const points = await predictGrid?.({ x: 0, y: 0, w: width, h: height });
+      if (points) close = coverPhoto(points, width, height);
+    } catch (error) {
+      if (error.name === "AbortError") throw error;
+      aiError = error.message || String(error);
+    }
+    close ??= levelledPhoto(data, width, height);
+  }
+  if (allPage && !close) {
     const out = resize(data, width, height, look);
     await clean(out);
-    return { ...out, aiError: null, restoreError };
+    return { ...out, aiError, restoreError };
   }
-  const detected = detectDocument(data, width, height);
-  const corners = detected.found ? inset(detected.corners, INSET) : null;
+  const findCorners = () => {
+    const detected = detectDocument(data, width, height);
+    return detected.found ? inset(detected.corners, INSET) : null;
+  };
   let points = null;
-  let aiError = null;
-  if (predictGrid) {
+  if (predictGrid && !close) {
     try {
       if (page) {
         const found = await locateByMask(predictGrid, width, height, page);
@@ -238,13 +287,22 @@ export async function oneClickFix(data, width, height, { predictGrid = null, fin
   if (points) {
     const { width: w, height: h } = surfaceLengths(points);
     const bent = curvature(points) / Math.max(w, h) > CURVED;
-    const networkCorners = gridCorners(points);
-    const flatCorners = corners && sameQuad(corners, networkCorners, CORNERS_AGREE) ? corners : inset(networkCorners, INSET);
-    result = bent ? flatten(data, width, height, points, page, look) : straighten(data, width, height, flatCorners, page, look);
-  } else if (levelled) result = flatten(data, width, height, levelled, page, look);
-  else if (corners) result = straighten(data, width, height, corners, page, look);
+    if (bent) result = flatten(data, width, height, points, page, look);
+    else {
+      const corners = findCorners(), networkCorners = gridCorners(points);
+      const flatCorners = corners && sameQuad(corners, networkCorners, CORNERS_AGREE) ? corners : inset(networkCorners, INSET);
+      result = straighten(data, width, height, flatCorners, page, look);
+    }
+  } else if (close) result = flatten(data, width, height, close, page, look);
+  else {
+    const corners = findCorners();
+    if (corners) result = straighten(data, width, height, corners, page, look);
+  }
   const out = result ?? { data: new Uint8ClampedArray(data), width, height, paper: null, method: "none" };
-  if (result && page?.sure) extendPaper(out.data, out.width, out.height, page, out.toPhoto);
+  if (result && page?.sure) {
+    goOnBeyond(out, data, width, height);
+    extendPaper(out.data, out.width, out.height, page, out.toPhoto);
+  }
   await clean(out);
   if (result && page) {
     if (!page.sure) blankOutside(out, width, height);

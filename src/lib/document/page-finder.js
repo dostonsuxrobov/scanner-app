@@ -88,14 +88,16 @@ export function wholePage(page, data, photoWidth, photoHeight) {
 
 // How much of each point of a flattened page to keep, on a grid of CELL pixels:
 // 1 on the page, 0 beyond it. toPhoto(u, v) gives the photo position of a point
-// of the flattened page, u and v from 0 to 1.
-function keepMap(width, height, page, toPhoto) {
+// of the flattened page, u and v from 0 to 1. With `goingOn`, what the photo's
+// edge cuts off counts like the spot on that edge.
+function keepMap(width, height, page, toPhoto, goingOn = false) {
   const w = Math.ceil(width / CELL) + 1, h = Math.ceil(height / CELL) + 1;
   const sure = fastMin(page.sure, page.width, page.height, TRIM), keep = new Float32Array(w * h);
   for (let y = 0, i = 0; y < h; y++)
     for (let x = 0; x < w; x++, i++) {
       const at = toPhoto(Math.min(1, (x * CELL) / width), Math.min(1, (y * CELL) / height));
-      const px = Math.round(at.x * page.scale), py = Math.round(at.y * page.scale);
+      let px = Math.round(at.x * page.scale), py = Math.round(at.y * page.scale);
+      if (goingOn) (px = Math.min(page.width - 1, Math.max(0, px))), (py = Math.min(page.height - 1, Math.max(0, py)));
       const here = px >= 0 && py >= 0 && px < page.width && py < page.height ? sure[py * page.width + px] : 0;
       keep[i] = Math.min(1, Math.max(0, (here - CLEARLY_OUT) / (CLEARLY_IN - CLEARLY_OUT)));
     }
@@ -123,11 +125,10 @@ export function whitenAround(data, width, height, page, toPhoto) {
   return coverAround(data, width, height, keepMap(width, height, page, toPhoto), () => 255);
 }
 
-// Lets the paper go on beyond the page's edge, over the desk, hands and
-// whatever the photo cuts off: the cleaning network then has no edge to
+// Lets the paper go on beyond the page's edge, over the desk and hands: the cleaning network then has no edge to
 // mistake for print. In place; whitenAround clears it afterwards.
 export function extendPaper(data, width, height, page, toPhoto) {
-  const map = keepMap(width, height, page, toPhoto);
+  const map = keepMap(width, height, page, toPhoto, true);
   const w = Math.ceil(width / PATCH), h = Math.ceil(height / PATCH);
   const known = new Float32Array(w * h), colors = [0, 1, 2].map(() => new Float32Array(w * h));
   for (let y = 0; y < height; y += 3)

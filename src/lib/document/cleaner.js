@@ -9,6 +9,7 @@ import { layOut, readNetwork, writeTable } from "./cleaner-plan.js";
 const PAGE = 65536, MOST = 16384; // WebAssembly's memory pages; a gigabyte of them
 const THREADS = 8; // more gain little
 const PATIENCE = 20000; // ms for a layer; after that a helper must have died
+const START = 10000; // ms for the helpers to get ready; a busy browser may never start them
 
 const unpack = (packed) => Uint8Array.from(atob(packed), (c) => c.charCodeAt(0));
 
@@ -23,23 +24,26 @@ export function cleanerRuns() {
 
 async function helpers(count, module, memory, control) {
   const crew = [];
+  let timer = 0;
   try {
     for (let thread = 1; thread <= count; thread++) {
       const worker = new Worker(new URL("../../workers/cleaner-helper.js", import.meta.url), { type: "module" });
       crew.push(worker);
     }
-    await Promise.all(
-      crew.map((worker, i) => new Promise((resolve, reject) => {
-        worker.onmessage = resolve;
-        worker.onerror = () => reject(new Error("a helper did not start"));
-        worker.postMessage({ module, memory, control, thread: i + 1 });
-      })),
-    );
+    const ready = crew.map((worker, i) => new Promise((resolve, reject) => {
+      worker.onmessage = resolve;
+      worker.onerror = () => reject(new Error("a helper did not start"));
+      worker.postMessage({ module, memory, control, thread: i + 1 });
+    }));
+    const late = new Promise((_, reject) => (timer = setTimeout(() => reject(new Error("the helpers take too long to start")), START)));
+    await Promise.race([Promise.all(ready), late]);
     return crew;
   } catch (error) {
     crew.forEach((worker) => worker.terminate());
     console.warn("Cleaning goes on without helpers:", error);
     return [];
+  } finally {
+    clearTimeout(timer);
   }
 }
 

@@ -4,8 +4,9 @@ import { createScanner } from './scan-ahead';
 
 const model = (name) => new URL(`models/${name}`, document.baseURI).href;
 export const MODELS = {
-  modelUrl: model('uvdoc-v2.onnx'),
+  modelUrl: model('flattener-v1.onnx'),
   finderUrl: model('page-finder-v1.onnx'),
+  turnerUrl: model('page-turner-v1.onnx'),
   restorer: {
     page: { cleanerUrl: model('cleaner-v1.bin'), modelUrl: model('cleaner-v1.onnx') },
     look: { cleanerUrl: model('second-look-v1.bin'), modelUrl: model('second-look-v1.onnx') },

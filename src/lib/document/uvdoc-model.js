@@ -1,5 +1,6 @@
 // The UVDoc page-unwarping network: loads once, then predicts a page grid
-// for a region of a photo.
+// for a region of a photo. Its numbers come from AADD (Wang et al., AAAI 2026),
+// taught further on photos and machine scans of the same sheets.
 import { fetchModel } from "./model-cache.js";
 import { loadRuntime } from "./onnx-runtime.js";
 import { uvdocInput, UVDOC_HEIGHT, UVDOC_WIDTH } from "./uvdoc-input.js";

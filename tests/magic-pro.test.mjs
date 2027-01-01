@@ -224,9 +224,36 @@ test("Magic Pro straightens a photographed page", async () => {
 });
 
 test("Magic Pro leaves the framing of a finished scan alone and only enlarges it", async () => {
-  const result = await oneClickFix(page(), W, H, { style: "magic", predictGrid: () => assert.fail("not needed") });
+  const scan = image(W, H, (x, y) => (within(x, y, 100, 100, 800, 850) && bars(x, y) ? [60, 64, 72] : [254, 254, 254]));
+  const result = await oneClickFix(scan, W, H, { style: "magic", predictGrid: () => assert.fail("not needed") });
   assert.equal(result.method, "whole");
   assert.deepEqual([result.width, result.height], [1650, 2200]);
+  assert.equal(result.aiError, null);
+});
+
+test("a bent page that fills the photo is flattened by the network, and none of it is cut off", async () => {
+  const sag = (x) => 40 * Math.sin((Math.PI * x) / W);
+  const corner = (x, y) => within(x, y, 4, 4, 24, 24) || within(x, y, W - 24, H - 24, W - 4, H - 4);
+  const close = image(W, H, (x, y) => (corner(x, y) ? [200, 30, 30] : within(x, y - sag(x), 80, 300, 820, 310) ? [50, 52, 60] : [205, 210, 216]));
+  const grid = flatGrid(60, 80, W - 60, H - 80).map((p) => ({ x: p.x, y: p.y + sag(p.x) }));
+  const out = await oneClickFix(close, W, H, { style: "magic", predictGrid: async () => grid, restore: async () => {} });
+  assert.equal(out.method, "curved");
+  // The printed line, which sagged by 40 px, lies level.
+  const rows = [0.2, 0.5, 0.8].map((u) => {
+    const x = Math.round(u * out.width);
+    for (let y = Math.round(out.height * 0.1); y < out.height * 0.5; y++) if (out.data[(y * out.width + x) * 4] < 120) return y;
+    return NaN;
+  });
+  assert.ok(Math.max(...rows) - Math.min(...rows) < out.height * 0.005, rows.join(" "));
+  const red = (x0, x1, y0, y1) => {
+    for (let y = Math.floor(y0 * out.height); y < y1 * out.height; y++)
+      for (let x = Math.floor(x0 * out.width); x < x1 * out.width; x++) {
+        const p = (y * out.width + x) * 4;
+        if (out.data[p] > 150 && out.data[p + 1] < 90) return true;
+      }
+    return false;
+  };
+  assert.ok(red(0, 0.15, 0, 0.15) && red(0.85, 1, 0.85, 1), "both corners are still there");
 });
 
 test("a page photographed so close that it fills the picture is still straightened", async () => {

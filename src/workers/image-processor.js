@@ -6,6 +6,7 @@ import { oneClickFix } from '../lib/document/one-click-fix.js';
 import { haveModels } from '../lib/document/model-cache.js';
 import { loadUvdoc, uvdocPredictor } from '../lib/document/uvdoc-model.js';
 import { loadFinder, pageFinder } from '../lib/document/page-finder-model.js';
+import { loadTurner, pageTurner } from '../lib/document/turn-model.js';
 import { loadRestorer, pageRestorer, restorerFiles } from '../lib/document/restore-model.js';
 
 // ---- B&W STEP ----
@@ -61,14 +62,15 @@ self.onmessage = async function (e) {
         self.postMessage({ id, success: false, error: 'Transform failed — invalid polygon' });
       }
     } else if (type === 'oneClickFix') {
-      const { imageData, width, height, modelUrl, finderUrl, restorer, style } = data;
+      const { imageData, width, height, modelUrl, finderUrl, turnerUrl, restorer, style } = data;
       const report = (stage) => (fraction) => self.postMessage({ id, progress: { stage, fraction } });
       const onProgress = report('download');
       const stoppable = (step) => async (...args) => (await breathe(id), step(...args));
       const predictGrid = modelUrl ? stoppable(uvdocPredictor(imageData, width, height, { modelUrl, onProgress })) : null;
       const findPage = finderUrl ? stoppable(pageFinder(imageData, width, height, { modelUrl: finderUrl, onProgress })) : null;
       const restore = restorer ? pageRestorer({ networks: restorer, onDownload: report('restore-download'), onProgress: (fraction) => (report('restore')(fraction), breathe(id)) }) : null;
-      const fixed = await oneClickFix(imageData, width, height, { predictGrid, findPage, restore, style });
+      const findTurn = turnerUrl ? stoppable(pageTurner({ modelUrl: turnerUrl, onProgress })) : null;
+      const fixed = await oneClickFix(imageData, width, height, { predictGrid, findPage, restore, findTurn, style });
       self.postMessage({
         id, success: true, result: fixed.data, width: fixed.width, height: fixed.height,
         info: { method: fixed.method, paper: fixed.paper, aiError: fixed.aiError, restoreError: fixed.restoreError },
@@ -76,9 +78,9 @@ self.onmessage = async function (e) {
     } else if (type === 'warmUp') {
       // Gets the networks ready before they are asked for, but doesn't download
       // them: that waits until the user wants them.
-      const { modelUrl, finderUrl, restorer } = data;
-      const ready = await haveModels([modelUrl, finderUrl, ...restorerFiles(restorer)]);
-      if (ready) await Promise.all([loadUvdoc(modelUrl), loadFinder(finderUrl), loadRestorer(restorer)]);
+      const { modelUrl, finderUrl, turnerUrl, restorer } = data;
+      const ready = await haveModels([modelUrl, finderUrl, turnerUrl, ...restorerFiles(restorer)]);
+      if (ready) await Promise.all([loadUvdoc(modelUrl), loadFinder(finderUrl), loadTurner(turnerUrl), loadRestorer(restorer)]);
       self.postMessage({ id, success: true, info: { ready } });
     }
   } catch (err) {

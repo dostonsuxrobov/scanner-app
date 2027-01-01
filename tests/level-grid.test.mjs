@@ -72,3 +72,17 @@ test("a straight page, or one without print, is left alone", () => {
   assert.equal(levelGrid(sheet(() => 0), W, H, flat), flat);
   assert.equal(levelGrid(new Uint8ClampedArray(W * H * 4).fill(240), W, H, flat), flat);
 });
+
+test("gentle levelling straightens a slight bend, and doesn't follow curled paper", () => {
+  const bend = (x) => 5 * Math.sin((x / W) * Math.PI), data = sheet(bend);
+  // Paper whose top edge curls down by 30 px at the right; the print doesn't.
+  const curled = { width: W, height: H, scale: 1, sure: Float32Array.from({ length: W * H }, (_, i) => (Math.floor(i / W) > 15 + 30 * ((i % W) / W) ** 2 ? 1 : 0)) };
+  const before = levelGrid(data, W, H, flat, null, { gentle: true }), after = levelGrid(data, W, H, flat, curled, { gentle: true });
+  for (const row of [200, 560, 890]) {
+    const left = unevenness(before, bend, row);
+    assert.ok(left < 0.6 * unevenness(flat, bend, row), `row ${row}: ${left} px`);
+  }
+  // Curled or not, all the paper does is to say where the page is cut.
+  const from = (points) => (gridPosition(points, 0.9, 0.3).y - gridPosition(points, 0.1, 0.3).y);
+  assert.ok(Math.abs(from(before) - from(after)) < 1);
+});

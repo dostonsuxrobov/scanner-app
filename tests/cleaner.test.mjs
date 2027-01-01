@@ -183,3 +183,19 @@ test("pictures that are still needed never share a place", () => {
   for (const s of lay.steps.slice(first + 1, last)) assert.notEqual(s.out, skip, "the saved picture is overwritten");
   assert.ok(lay.end > lay.work.at(-1));
 });
+
+test("helpers that never answer are not waited for", { skip }, async (t) => {
+  const { file } = madeUp(), alone = await createCleaner(file, 1), RealWorker = globalThis.Worker;
+  const stopped = [];
+  globalThis.Worker = class { postMessage() {} terminate() { stopped.push(this); } };
+  t.after(() => (globalThis.Worker = RealWorker));
+  t.mock.method(console, "warn", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const coming = createCleaner(file, 3);
+  t.mock.timers.tick(10000);
+  const clean = await coming, page = photo(61, 35), a = page.slice(), b = page.slice();
+  assert.equal(stopped.length, 2);
+  await alone(a, 61, 35);
+  await clean(b, 61, 35);
+  assert.deepEqual(b, a);
+});

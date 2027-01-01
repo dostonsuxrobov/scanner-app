@@ -21,6 +21,12 @@ const PASSES = [
   [{ stiff: 30, off: 15 }, { stiff: 6, off: 8 }, { stiff: 1.2, off: 4 }, { stiff: 0.1, off: 3 }],
   [{ stiff: 18, off: 5 }, { stiff: 6, off: 3 }, { stiff: 1.2, off: 2 }, { stiff: 0.15, off: 1.2 }],
 ];
+// For a page that the network flattened well already. Bending it more would
+// follow every slip in finding its lines, and pages come out worse.
+const GENTLE = [
+  [{ stiff: 90, off: 20 }, { stiff: 30, off: 10 }],
+  [{ stiff: 90, off: 8 }, { stiff: 30, off: 4 }],
+];
 const SLANT = 0.5; // print that leans turns the paper rather than slanting its letters
 const STRETCH = 0.05;
 const TRUST = { rule: 1, print: 0.35, edge: 0.3 }; // letters and torn edges make rougher lines than rules
@@ -199,17 +205,18 @@ function shrink(data, width, height, by) {
 }
 
 // Returns the page's grid (photo pixels) with its lines straightened. `page`
-// (optional) is what the page finder found.
-export function levelGrid(data, width, height, points, page = null) {
+// (optional) is what the page finder found. `gentle`: the page is nearly flat,
+// and only its print tells what is straight; its paper may be curled or torn.
+export function levelGrid(data, width, height, points, page = null, { gentle = false } = {}) {
   const size = surfaceLengths(points), long = Math.max(size.width, size.height);
   const w = Math.round((size.width / long) * LONG_SIDE), h = Math.round((size.height / long) * LONG_SIDE);
   const small = shrink(data, width, height, Math.floor(long / LONG_SIDE));
   let grid = points;
-  for (const rounds of PASSES) {
+  for (const rounds of gentle ? GENTLE : PASSES) {
     const flat = unwarpWithGrid(small.data, small.width, small.height, grid.map((p) => ({ x: p.x / small.by, y: p.y / small.by })), w, h);
     if (page?.sure) extendPaper(flat, w, h, page, (u, v) => reach(grid, u, v));
     const lines = printLines(luminance(flat, w, h), w, h);
-    if (page?.sure) {
+    if (page?.sure && !gentle) {
       const edges = paperEdges(grid, page, width, height, w, h);
       lines.rows.push(...edges.top, ...edges.bottom), lines.columns.push(...edges.left, ...edges.right);
     }
